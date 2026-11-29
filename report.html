@@ -173,7 +173,6 @@
       <svg class="pointer-events-none absolute -right-4 -bottom-4 w-48 h-48 sm:w-60 sm:h-60 opacity-90" viewBox="0 0 220 220" fill="none" aria-hidden="true">
         <circle cx="155" cy="145" r="72" fill="#FFF8EB" />
         <circle cx="165" cy="80" r="36" fill="#FFF1F2" />
-        <!-- ดวงดาวและเส้นโค้งมินิมอล -->
         <path d="M150 42L153.5 51.5L163 55L153.5 58.5L150 68L146.5 58.5L137 55L146.5 51.5L150 42Z" fill="#F59E0B" fill-opacity="0.35" />
         <path d="M188 106L190.2 112L196 114.2L190.2 116.4L188 122L185.8 116.4L180 114.2L185.8 112L188 106Z" fill="#E60012" fill-opacity="0.28" />
         <rect x="122" y="122" width="66" height="54" rx="12" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2" />
@@ -538,14 +537,24 @@
           </div>
         </div>
 
-        <!-- 2.3 ไฮไลท์ข้อความความประทับใจจากเพื่อนพนักงาน (แสดงทันที) -->
-        <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="thai-safe text-xs font-bold uppercase tracking-wider text-slate-500">
-              ข้อความความประทับใจล่าสุดจากเพื่อนพนักงาน
-            </h3>
+        <!-- 2.3 AI คัดสรรข้อความไฮไลท์ 3 มิติหลัก (ระบบดิจิทัล / พิธีกร / ภาพรวมการจัดงาน) -->
+        <div class="space-y-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="thai-safe text-xs sm:text-[13px] font-bold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <span class="text-amber-500">✦</span>
+                <span>เสียงสะท้อนไฮไลท์คัดสรรตาม 3 มิติหลัก (AI-Curated Best Voices)</span>
+              </h3>
+              <p class="thai-safe text-[11.5px] text-slate-500 mt-0.5">
+                คัดเลือกข้อความที่ถ่ายทอดรายละเอียดและความประทับใจได้ชัดเจนที่สุดในด้านระบบดิจิทัล พิธีกร และภาพรวมงาน
+              </p>
+            </div>
+            <span id="aiCuratedModeBadge" class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/90 text-[#9A6B08] text-[11px] font-semibold">
+              ✦ AI Smart Selection
+            </span>
           </div>
-          <div id="featuredCommentsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+
+          <div id="featuredCommentsGrid" class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"></div>
         </div>
 
         <!-- ปุ่มกดขยายดูข้อเสนอแนะเพื่อการพัฒนาและความคิดเห็นทั้งหมด -->
@@ -685,7 +694,6 @@
 
       <!-- ================================================================ -->
       <!-- SECTION 4: คุณค่าด้านนวัตกรรมดิจิทัลที่พัฒนาขึ้นเองภายในองค์กร       -->
-      <!-- (วางเป็นบทสรุปปิดท้าย Closing Signature เพื่อสร้างความภูมิใจให้ทีมงาน)  -->
       <!-- ================================================================ -->
       <section class="minimal-card p-6 sm:p-7 bg-gradient-to-br from-white via-[#FCFBF9] to-rose-50/35 border-slate-200/90 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -967,6 +975,130 @@
     }
 
     /**
+     * ระบบสำรองคัดสรรข้อความ 3 มิติฝั่งหน้าเว็บอัตโนมัติ (กรณีหลังบ้านยังส่งเฉพาะ allComments)
+     */
+    function buildClientCuratedFallback(commentsList) {
+      const positives = (Array.isArray(commentsList) ? commentsList : []).filter(
+        (c) => Number(c.score || 0) >= 4 && String(c.comment || '').trim().length >= 4
+      );
+      if (positives.length === 0) {
+        return { mode: 'SMART_NLP', system: null, mc: null, overall: null };
+      }
+
+      const detailMarkers = [
+        'เพราะ', 'ทำให้', 'ชอบตรง', 'ชอบที่', 'ประทับใจ', 'สะดวก', 'รวดเร็ว',
+        'ลื่นไหล', 'ชัดเจน', 'ง่ายมาก', 'ไม่ต้องรอ', 'มืออาชีพ', 'เป็นกันเอง',
+        'อบอุ่น', 'สนุกมาก', 'สุดยอด', 'ยอดเยี่ยม', 'ดีเยี่ยม', 'ขอบคุณ'
+      ];
+      const mcPrimary = ['พิธีกร', 'เอ็มซี', 'ผู้ดำเนินรายการ', 'โฆษก'];
+      const mcSecondary = ['ดำเนินรายการ', 'เอนเตอร์เทน', 'entertain', 'ขานชื่อ', 'ปล่อยมุก', 'รับส่งมุก', 'สร้างสีสัน', 'พากย์', 'จังหวะบนเวที'];
+
+      const sysPrimary = [
+        'ระบบ', 'ลงทะเบียน', 'สแกน', 'คิวอาร์', 'เช็คอิน', 'เช็กอิน', 'หน้าเว็บ',
+        'ดิจิทัล', 'การ์ด', 'บัตรเข้างาน', 'ตรวจรางวัล', 'เช็กรางวัล', 'เช็คผล', 'สุ่มรางวัล'
+      ];
+      const sysSecondary = [
+        'ไลน์', 'ลื่น', 'ไวมาก', 'รวดเร็ว', 'สะดวก', 'ทันสมัย', 'ไม่ต้องต่อคิว',
+        'คิวไม่ยาว', 'แจ้งเตือน', 'เรียลไทม์', 'หน้าจอ', 'ใช้งานง่าย'
+      ];
+
+      const ovPrimary = [
+        'ภาพรวม', 'การจัดงาน', 'จัดงาน', 'งานปีใหม่', 'บรรยากาศ', 'อาหาร',
+        'ดนตรี', 'วงดนตรี', 'นักร้อง', 'คอนเสิร์ต', 'สถานที่', 'โรงแรม',
+        'ปาร์ตี้', 'อบอุ่น', 'ของรางวัล', 'แจกรางวัล', 'ทีมงาน', 'ปีหน้า'
+      ];
+      const ovSecondary = [
+        'สนุก', 'ประทับใจ', 'มีความสุข', 'รอยยิ้ม', 'เต็มที่', 'สุดยอด', 'ยอดเยี่ยม', 'ขอบคุณ'
+      ];
+
+      const scored = positives.map((item, idx) => {
+        const raw = String(item.comment || '').trim();
+        const lower = raw.toLowerCase();
+
+        let detailScore = Math.min(raw.length, 240) * 0.42 + (Number(item.score) === 5 ? 22 : 8);
+        detailMarkers.forEach((m) => {
+          if (lower.includes(m)) detailScore += 10;
+        });
+
+        let mcPrimaryHits = 0;
+        let mcKwScore = 0;
+        mcPrimary.forEach((kw) => {
+          if (lower.includes(kw)) {
+            mcPrimaryHits++;
+            mcKwScore += 75;
+          }
+        });
+        if (/(?:^|[^a-z0-9])mc(?:$|[^a-z0-9])/i.test(lower)) {
+          mcPrimaryHits++;
+          mcKwScore += 75;
+        }
+        mcSecondary.forEach((kw) => {
+          if (lower.includes(kw)) mcKwScore += 28;
+        });
+        const mcEligible = mcPrimaryHits > 0 || lower.includes('ดำเนินรายการ') || lower.includes('เอนเตอร์เทน');
+
+        let sysKwScore = 0;
+        sysPrimary.forEach((kw) => {
+          if (lower.includes(kw)) sysKwScore += 45;
+        });
+        if (/(?:^|[^a-z0-9])(qr|liff|flex|e-ticket|web|app)(?:$|[^a-z0-9])/i.test(lower)) {
+          sysKwScore += 45;
+        }
+        sysSecondary.forEach((kw) => {
+          if (lower.includes(kw)) sysKwScore += 18;
+        });
+
+        let ovKwScore = 0;
+        ovPrimary.forEach((kw) => {
+          if (lower.includes(kw)) ovKwScore += 42;
+        });
+        ovSecondary.forEach((kw) => {
+          if (lower.includes(kw)) ovKwScore += 16;
+        });
+
+        const pureTechPenalty = ovKwScore === 0 && sysKwScore >= 45 ? -35 : 0;
+
+        return {
+          idx,
+          item,
+          mcEligible,
+          mcTotal: mcKwScore + detailScore,
+          sysEligible: sysKwScore > 0,
+          sysTotal: sysKwScore + detailScore,
+          ovKwScore,
+          ovTotal: ovKwScore + detailScore + pureTechPenalty
+        };
+      });
+
+      const used = new Set();
+      function pickBest(filterFn, scoreKey) {
+        let best = null;
+        for (let i = 0; i < scored.length; i++) {
+          const c = scored[i];
+          if (used.has(c.idx) || !filterFn(c)) continue;
+          if (!best || c[scoreKey] > best[scoreKey]) best = c;
+        }
+        if (best) {
+          used.add(best.idx);
+          return best.item;
+        }
+        return null;
+      }
+
+      const mcPicked = pickBest((c) => c.mcEligible, 'mcTotal');
+      const sysPicked = pickBest((c) => c.sysEligible, 'sysTotal');
+      let ovPicked = pickBest((c) => c.ovKwScore > 0, 'ovTotal');
+      if (!ovPicked) ovPicked = pickBest(() => true, 'ovTotal');
+
+      return {
+        mode: 'SMART_NLP',
+        system: sysPicked,
+        mc: mcPicked,
+        overall: ovPicked
+      };
+    }
+
+    /**
      * ดึงข้อมูล Real-time จาก Google Apps Script
      */
     async function fetchExecutiveReport(isManual) {
@@ -1163,34 +1295,111 @@
         'ยังไม่มีข้อมูลหัวข้อจากกลุ่มร่วมลุ้นผ่าน LINE'
       );
 
-      // การ์ดข้อความความประทับใจล่าสุด
-      const featured = Array.isArray(fb.featuredComments) ? fb.featuredComments : [];
-      const featuredGrid = document.getElementById('featuredCommentsGrid');
-      if (featured.length === 0) {
-        featuredGrid.innerHTML =
-          '<div class="md:col-span-2 minimal-subcard p-5 text-center text-xs text-slate-500 thai-safe">' +
-          'ข้อความความประทับใจจากเพื่อนพนักงานจะแสดงผลอัตโนมัติทันทีที่มีการพิมพ์ส่งเข้ามาในแท็บ Web_Feedback' +
-          '</div>';
-      } else {
-        featuredGrid.innerHTML = featured
-          .map((c) => {
-            return (
-              '<div class="minimal-subcard p-4 flex items-start gap-3 bg-white">' +
-              '  <div class="shrink-0 mt-0.5">' + getEmotionFaceSvg(c.score, 'w-9 h-9') + '</div>' +
-              '  <div class="min-w-0 flex-1 space-y-1.5">' +
-              '    <p class="thai-safe text-xs sm:text-[13px] text-slate-800 font-medium">“' + escapeHtml(c.comment) + '”</p>' +
-              '    <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">' +
-              '      <span class="font-semibold text-slate-600">' + escapeHtml(c.team) + '</span>' +
-              '      <span>•</span>' +
-              '      <span>' + escapeHtml(c.attendance) + '</span>' +
-                     (c.timestamp ? '<span>• ' + escapeHtml(c.timestamp) + '</span>' : '') +
-              '    </div>' +
-              '  </div>' +
-              '</div>'
-            );
-          })
-          .join('');
+      // การ์ด AI คัดสรรข้อความความประทับใจ 3 มิติ (ระบบดิจิทัล / พิธีกร / ภาพรวมงาน)
+      const curated = fb.curatedHighlights
+        ? fb.curatedHighlights
+        : buildClientCuratedFallback(fb.allComments || fb.featuredComments || []);
+
+      const modeBadge = document.getElementById('aiCuratedModeBadge');
+      if (modeBadge) {
+        modeBadge.textContent =
+          curated.mode === 'GEMINI_AI' ? '✦ Gemini AI Curated' : '✦ AI Smart Selection';
       }
+
+      const highlightPillars = [
+        {
+          key: 'system',
+          badgeText: '1. ประทับใจระบบดิจิทัล',
+          badgeCls: 'bg-rose-50 text-[#E60012] border-rose-200/80',
+          cardBorderCls: 'border-rose-200/70 bg-gradient-to-b from-white to-rose-50/25',
+          emptyHint: 'รอคัดเลือกข้อความที่กล่าวถึงระบบลงทะเบียน การสแกน QR หรือการเช็กรางวัล',
+          illusSvg:
+            '<div class="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">' +
+            '  <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">' +
+            '    <rect x="8" y="4" width="16" height="24" rx="3.5" fill="#FFFFFF" stroke="#E60012" stroke-width="1.7"/>' +
+            '    <path d="M12.5 13.5L15 16L19.8 11.2" stroke="#059669" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+            '    <line x1="12" y1="21" x2="20" y2="21" stroke="#F59E0B" stroke-width="1.8" stroke-linecap="round"/>' +
+            '  </svg>' +
+            '</div>',
+          data: curated.system || null
+        },
+        {
+          key: 'mc',
+          badgeText: '2. ชื่นชมพิธีกรบนเวที',
+          badgeCls: 'bg-amber-50 text-[#9A6B08] border-amber-200/90',
+          cardBorderCls: 'border-amber-200/80 bg-gradient-to-b from-white to-amber-50/30',
+          emptyHint: 'รอคัดเลือกข้อความที่กล่าวชื่นชมพิธีกรและการดำเนินรายการบนเวที',
+          illusSvg:
+            '<div class="w-10 h-10 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-center justify-center shrink-0">' +
+            '  <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">' +
+            '    <rect x="12" y="5" width="8" height="12" rx="4" fill="#FEF3C7" stroke="#D97706" stroke-width="1.7"/>' +
+            '    <path d="M8.5 14C8.5 18.1 11.9 21.5 16 21.5C20.1 21.5 23.5 18.1 23.5 14" stroke="#D97706" stroke-width="1.7" stroke-linecap="round"/>' +
+            '    <path d="M16 21.5V26.5M12 26.5H20" stroke="#E60012" stroke-width="1.8" stroke-linecap="round"/>' +
+            '  </svg>' +
+            '</div>',
+          data: curated.mc || null
+        },
+        {
+          key: 'overall',
+          badgeText: '3. ชื่นชมภาพรวมการจัดงาน',
+          badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200/90',
+          cardBorderCls: 'border-emerald-200/75 bg-gradient-to-b from-white to-emerald-50/25',
+          emptyHint: 'รอคัดเลือกข้อความที่กล่าวถึงบรรยากาศ อาหาร ดนตรี และภาพรวมของงาน',
+          illusSvg:
+            '<div class="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">' +
+            '  <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">' +
+            '    <path d="M16 5L18.4 12.2L25.5 14.5L18.4 16.8L16 24L13.6 16.8L6.5 14.5L13.6 12.2L16 5Z" fill="#DCFCE7" stroke="#059669" stroke-width="1.7" stroke-linejoin="round"/>' +
+            '    <circle cx="24" cy="8" r="2" fill="#F59E0B"/>' +
+            '  </svg>' +
+            '</div>',
+          data: curated.overall || null
+        }
+      ];
+
+      const featuredGrid = document.getElementById('featuredCommentsGrid');
+      featuredGrid.innerHTML = highlightPillars
+        .map((p) => {
+          if (!p.data) {
+            return (
+              '<article class="minimal-subcard p-5 flex flex-col justify-between gap-3 ' + p.cardBorderCls + '">' +
+              '  <div class="flex items-center gap-2.5">' +
+                   p.illusSvg +
+              '    <span class="thai-safe px-2.5 py-0.5 rounded-full border text-[11px] font-bold ' + p.badgeCls + '">' +
+                     escapeHtml(p.badgeText) +
+              '    </span>' +
+              '  </div>' +
+              '  <p class="thai-safe text-xs text-slate-400 py-3">' + escapeHtml(p.emptyHint) + '</p>' +
+              '</article>'
+            );
+          }
+
+          const item = p.data;
+          return (
+            '<article class="minimal-subcard p-5 flex flex-col justify-between gap-3.5 ' + p.cardBorderCls + '">' +
+            '  <div class="space-y-3">' +
+            '    <div class="flex items-center justify-between gap-2">' +
+            '      <div class="flex items-center gap-2.5 min-w-0">' +
+                     p.illusSvg +
+            '        <span class="thai-safe px-2.5 py-0.5 rounded-full border text-[11px] font-bold truncate ' + p.badgeCls + '">' +
+                       escapeHtml(p.badgeText) +
+            '        </span>' +
+            '      </div>' +
+            '      <div class="shrink-0" title="ระดับ ' + item.score + '">' +
+                     getEmotionFaceSvg(item.score, 'w-8 h-8') +
+            '      </div>' +
+            '    </div>' +
+            '    <p class="thai-safe text-xs sm:text-[13.5px] text-slate-800 font-medium leading-relaxed">' +
+            '      “' + escapeHtml(item.comment) + '”' +
+            '    </p>' +
+            '  </div>' +
+            '  <div class="pt-2.5 border-t border-slate-200/60 flex items-center justify-between gap-2 text-[11px] text-slate-500">' +
+            '    <span class="thai-safe font-semibold text-slate-700 truncate">' + escapeHtml(item.team) + '</span>' +
+            '    <span class="thai-safe shrink-0 text-slate-400">' + escapeHtml(item.attendance) + '</span>' +
+            '  </div>' +
+            '</article>'
+          );
+        })
+        .join('');
 
       // ลิ้นชัก 2: ประเด็นข้อเสนอแนะ & ข้อความทั้งหมด
       const impTags = Array.isArray(fb.topTagsImprove) ? fb.topTagsImprove : [];
