@@ -676,15 +676,66 @@
                 <!-- สรุปยอดของรางวัลตามหมวด (PrizeGroup) -->
                 <div id="prizeCategoryCards" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
 
-                <!-- ตาราง Cross-tab ทีม x หมวดรางวัล -->
-                <div class="minimal-subcard p-4 overflow-x-auto">
-                  <h4 class="thai-safe text-xs font-bold text-slate-800 mb-2.5">
-                    ตารางจำนวนรางวัลที่แต่ละทีมได้รับ แยกตามหมวดหมู่ของรางวัล
-                  </h4>
-                  <table class="w-full text-left border-collapse text-xs">
-                    <thead id="teamPrizeMatrixThead"></thead>
-                    <tbody id="teamPrizeMatrixTbody" class="divide-y divide-slate-100 tabular-nums"></tbody>
-                  </table>
+                <!-- ตาราง Cross-tab ทีม x หมวดรางวัล (คลิกหัวคอลัมน์เพื่อเรียงลำดับได้ทันที) -->
+                <div class="minimal-subcard p-4 sm:p-5 bg-white space-y-3.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2.5">
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <h4 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">
+                          ตารางจำนวนรางวัลที่แต่ละทีมได้รับ แยกตามหมวดหมู่ของรางวัล
+                        </h4>
+                        <span
+                          id="matrixActiveSortBadge"
+                          class="thai-safe inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200/90 text-[#9A6B08] text-[10.5px] font-semibold"
+                        >
+                          เรียงตาม: รวมที่ได้รับ (มาก → น้อย)
+                        </span>
+                        <button
+                          type="button"
+                          id="btnResetMatrixSort"
+                          onclick="resetTeamMatrixSort()"
+                          class="hidden no-print text-[11px] font-semibold text-[#E60012] hover:underline"
+                        >
+                          ↺ รีเซ็ตลำดับ
+                        </button>
+                      </div>
+                      <p class="thai-safe text-[11px] text-slate-400 mt-0.5">
+                        แตะที่ชื่อหมวดรางวัลบนหัวตารางเพื่อเรียงลำดับทีมที่ได้รางวัลหมวดนั้นมากที่สุดขึ้นก่อน (คลิกซ้ำเพื่อสลับ มาก ↔ น้อย)
+                      </p>
+                    </div>
+
+                    <!-- ปุ่มสลับมุมมอง ตาราง / การ์ดรายทีม สำหรับจอมือถือ -->
+                    <div class="no-print inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200/80 text-[11px]">
+                      <button
+                        type="button"
+                        id="btnMatrixView_TABLE"
+                        onclick="switchTeamMatrixMode('TABLE')"
+                        class="thai-safe px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-900 shadow-sm transition"
+                      >
+                        ตารางเทียบหมวด
+                      </button>
+                      <button
+                        type="button"
+                        id="btnMatrixView_CARDS"
+                        onclick="switchTeamMatrixMode('CARDS')"
+                        class="thai-safe px-2.5 py-1 rounded-lg font-medium text-slate-500 hover:text-slate-800 transition"
+                      >
+                        การ์ดรายทีม
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- มุมมองที่ 1: ตารางป้ายสีแคปซูล + คลิกหัวคอลัมน์เรียงลำดับ + ล็อกชื่อทีมฝั่งซ้าย -->
+                  <div id="teamPrizeTableWrap" class="rounded-2xl border border-slate-200/85 overflow-x-auto">
+                    <table class="w-full border-collapse text-xs">
+                      <thead id="teamPrizeMatrixThead"></thead>
+                      <tbody id="teamPrizeMatrixTbody" class="divide-y divide-slate-100 tabular-nums"></tbody>
+                      <tfoot id="teamPrizeMatrixTfoot" class="tabular-nums"></tfoot>
+                    </table>
+                  </div>
+
+                  <!-- มุมมองที่ 2: การ์ดสรุปหมวดรางวัลแยกตามทีม (ซิงก์ลำดับการเรียงเดียวกัน) -->
+                  <div id="teamPrizeCardsWrap" class="hidden grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums"></div>
                 </div>
               </div>
             </div>
@@ -890,10 +941,24 @@
       1: { label: 'ควรปรับปรุง', barColor: '#F43F5E', badgeBg: 'bg-rose-50 text-rose-800 border-rose-200' }
     };
 
+    const MATRIX_PALETTES = [
+      { dot: '#F59E0B', pill: 'bg-amber-50 text-amber-900 border-amber-300/80', bar: '#F59E0B' },
+      { dot: '#E11D48', pill: 'bg-rose-50 text-rose-800 border-rose-200/90', bar: '#E11D48' },
+      { dot: '#0284C7', pill: 'bg-sky-50 text-sky-800 border-sky-200/90', bar: '#0EA5E9' },
+      { dot: '#059669', pill: 'bg-emerald-50 text-emerald-800 border-emerald-200/90', bar: '#10B981' },
+      { dot: '#7C3AED', pill: 'bg-violet-50 text-violet-800 border-violet-200/90', bar: '#8B5CF6' },
+      { dot: '#EA580C', pill: 'bg-orange-50 text-orange-800 border-orange-200/90', bar: '#F97316' }
+    ];
+
     const reportState = {
       data: null,
       isFetching: false,
-      commentFilter: 'ALL'
+      commentFilter: 'ALL',
+      matrixSortKey: '__TOTAL__',
+      matrixSortDir: 'DESC',
+      matrixViewMode: 'TABLE',
+      latestMatrixTeams: [],
+      latestMatrixPrizeGroups: []
     };
 
     document.addEventListener('DOMContentLoaded', () => {
@@ -975,7 +1040,7 @@
     }
 
     /**
-     * ระบบสำรองคัดสรรข้อความ 3 มิติฝั่งหน้าเว็บอัตโนมัติ (กรณีหลังบ้านยังส่งเฉพาะ allComments)
+     * ระบบสำรองคัดสรรข้อความ 3 มิติฝั่งหน้าเว็บอัตโนมัติ (กรณีหลังบ้านส่งเฉพาะ allComments)
      */
     function buildClientCuratedFallback(commentsList) {
       const positives = (Array.isArray(commentsList) ? commentsList : []).filter(
@@ -1464,7 +1529,7 @@
           .join('');
       }
 
-      // ลิ้นชัก 3: การ์ดหมวดรางวัล + ตาราง Matrix ทีม x หมวดรางวัล
+      // ลิ้นชัก 3: การ์ดหมวดรางวัล + ตาราง Matrix ทีม x หมวดรางวัล (คลิกหัวคอลัมน์เรียงลำดับได้)
       document.getElementById('prizeCategoryCards').innerHTML = prizeGroups
         .map((pg) => {
           return (
@@ -1479,35 +1544,332 @@
         })
         .join('');
 
-      const groupNames = prizeGroups.map((pg) => pg.prizeGroup);
-      document.getElementById('teamPrizeMatrixThead').innerHTML =
-        '<tr class="border-b border-slate-200 text-slate-500 font-medium">' +
-        '<th class="py-2 pr-3">ทีม / สังกัด</th>' +
-        groupNames.map((gn) => '<th class="py-2 px-2 text-right whitespace-nowrap">' + escapeHtml(gn) + '</th>').join('') +
-        '<th class="py-2 pl-3 text-right font-bold text-slate-800">รวมรางวัล</th>' +
-        '</tr>';
-
-      document.getElementById('teamPrizeMatrixTbody').innerHTML = teams
-        .map((t) => {
-          return (
-            '<tr class="hover:bg-white/80">' +
-            '<td class="thai-safe py-2 pr-3 font-semibold text-slate-800">' + escapeHtml(t.team) + '</td>' +
-            groupNames
-              .map((gn) => {
-                const v = (t.prizeGroupCounts && t.prizeGroupCounts[gn]) || 0;
-                return '<td class="py-2 px-2 text-right ' + (v > 0 ? 'text-slate-700 font-medium' : 'text-slate-300') + '">' + (v > 0 ? v : '-') + '</td>';
-              })
-              .join('') +
-            '<td class="py-2 pl-3 text-right font-bold text-[#E60012]">' + t.prizesWon.toLocaleString() + '</td>' +
-            '</tr>'
-          );
-        })
-        .join('');
+      reportState.latestMatrixTeams = teams.slice();
+      reportState.latestMatrixPrizeGroups = prizeGroups.slice();
+      renderSortableTeamPrizeMatrix();
 
       // 4) ข้อมูลเชิงเทคนิคท้ายหน้า
       document.getElementById('techLineStatText').textContent =
         'ผูกบัญชี LINE สำเร็จ ' + Number(ov.lineLinkedCount || 0).toLocaleString() +
         ' ท่าน • แจ้งผลผู้โชคดีทาง LINE ' + Number(ov.linePushWinnerSent || 0).toLocaleString() + ' รายการ';
+    }
+
+    /**
+     * ========================================================================
+     * SORTABLE TEAM PRIZE MATRIX MODULE (คลิกหัวตารางเรียงลำดับ + สลับการ์ดมือถือ)
+     * ========================================================================
+     */
+    function pickPrizeGroupStyle(groupName, idx) {
+      const lower = String(groupName || '').toLowerCase();
+      if (lower.includes('ใหญ่') || lower.includes('grand') || lower.includes('top')) return MATRIX_PALETTES[0];
+      if (lower.includes('ทอง') || lower.includes('gadget') || lower.includes('apple')) return MATRIX_PALETTES[1];
+      if (lower.includes('ไฟฟ้า') || lower.includes('home') || lower.includes('appliance')) return MATRIX_PALETTES[2];
+      if (lower.includes('บัตร') || lower.includes('voucher') || lower.includes('gift')) return MATRIX_PALETTES[3];
+      return MATRIX_PALETTES[idx % MATRIX_PALETTES.length];
+    }
+
+    function switchTeamMatrixMode(mode) {
+      reportState.matrixViewMode = mode === 'CARDS' ? 'CARDS' : 'TABLE';
+      const isCards = reportState.matrixViewMode === 'CARDS';
+      const tblWrap = document.getElementById('teamPrizeTableWrap');
+      const crdWrap = document.getElementById('teamPrizeCardsWrap');
+      const btnTbl = document.getElementById('btnMatrixView_TABLE');
+      const btnCrd = document.getElementById('btnMatrixView_CARDS');
+
+      if (tblWrap && crdWrap) {
+        tblWrap.classList.toggle('hidden', isCards);
+        crdWrap.classList.toggle('hidden', !isCards);
+        crdWrap.classList.toggle('grid', isCards);
+      }
+      if (btnTbl && btnCrd) {
+        btnTbl.className = !isCards
+          ? 'thai-safe px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-900 shadow-sm transition'
+          : 'thai-safe px-2.5 py-1 rounded-lg font-medium text-slate-500 hover:text-slate-800 transition';
+        btnCrd.className = isCards
+          ? 'thai-safe px-2.5 py-1 rounded-lg font-semibold bg-white text-slate-900 shadow-sm transition'
+          : 'thai-safe px-2.5 py-1 rounded-lg font-medium text-slate-500 hover:text-slate-800 transition';
+      }
+    }
+
+    function handleMatrixHeaderSort(targetKey) {
+      if (!targetKey) return;
+      if (reportState.matrixSortKey === targetKey) {
+        reportState.matrixSortDir = reportState.matrixSortDir === 'DESC' ? 'ASC' : 'DESC';
+      } else {
+        reportState.matrixSortKey = targetKey;
+        reportState.matrixSortDir = targetKey === '__TEAM__' ? 'ASC' : 'DESC';
+      }
+      renderSortableTeamPrizeMatrix();
+    }
+
+    function resetTeamMatrixSort() {
+      reportState.matrixSortKey = '__TOTAL__';
+      reportState.matrixSortDir = 'DESC';
+      renderSortableTeamPrizeMatrix();
+    }
+
+    function renderSortableTeamPrizeMatrix() {
+      const srcTeams = Array.isArray(reportState.latestMatrixTeams) ? reportState.latestMatrixTeams : [];
+      const srcGroups = Array.isArray(reportState.latestMatrixPrizeGroups) ? reportState.latestMatrixPrizeGroups : [];
+
+      const groupMetaList = srcGroups.map((pg, idx) => ({
+        name: pg.prizeGroup,
+        awardedQty: Number(pg.awardedQty || 0),
+        totalQty: Number(pg.totalQty || 0),
+        style: pickPrizeGroupStyle(pg.prizeGroup, idx)
+      }));
+
+      const validGroupNames = groupMetaList.map((g) => g.name);
+      if (
+        reportState.matrixSortKey !== '__TOTAL__' &&
+        reportState.matrixSortKey !== '__TEAM__' &&
+        !validGroupNames.includes(reportState.matrixSortKey)
+      ) {
+        reportState.matrixSortKey = '__TOTAL__';
+        reportState.matrixSortDir = 'DESC';
+      }
+
+      const sortKey = reportState.matrixSortKey;
+      const sortDir = reportState.matrixSortDir;
+      const dirFactor = sortDir === 'ASC' ? 1 : -1;
+
+      const sortedTeams = srcTeams.slice().sort((a, b) => {
+        if (sortKey === '__TEAM__') {
+          return String(a.team || '').localeCompare(String(b.team || ''), 'th') * dirFactor;
+        }
+        if (sortKey === '__TOTAL__') {
+          const diffTotal = (Number(a.prizesWon || 0) - Number(b.prizesWon || 0)) * dirFactor;
+          if (diffTotal !== 0) return diffTotal;
+          return Number(b.checkedIn || 0) - Number(a.checkedIn || 0);
+        }
+
+        const valA = Number((a.prizeGroupCounts && a.prizeGroupCounts[sortKey]) || 0);
+        const valB = Number((b.prizeGroupCounts && b.prizeGroupCounts[sortKey]) || 0);
+        if (valA !== valB) return (valA - valB) * dirFactor;
+
+        if (Number(b.prizesWon || 0) !== Number(a.prizesWon || 0)) {
+          return Number(b.prizesWon || 0) - Number(a.prizesWon || 0);
+        }
+        return Number(b.checkedIn || 0) - Number(a.checkedIn || 0);
+      });
+
+      const sortBadgeEl = document.getElementById('matrixActiveSortBadge');
+      const resetBtnEl = document.getElementById('btnResetMatrixSort');
+      if (sortBadgeEl) {
+        const keyLabel =
+          sortKey === '__TOTAL__'
+            ? 'รวมที่ได้รับ'
+            : sortKey === '__TEAM__'
+            ? 'ชื่อทีม / สังกัด'
+            : 'หมวด ' + sortKey;
+        const dirLabel =
+          sortKey === '__TEAM__'
+            ? sortDir === 'ASC' ? 'ก → ฮ' : 'ฮ → ก'
+            : sortDir === 'DESC' ? 'มาก → น้อย' : 'น้อย → มาก';
+        sortBadgeEl.textContent = 'เรียงตาม: ' + keyLabel + ' (' + dirLabel + ')';
+      }
+      if (resetBtnEl) {
+        const isDefault = sortKey === '__TOTAL__' && sortDir === 'DESC';
+        resetBtnEl.classList.toggle('hidden', isDefault);
+      }
+
+      function renderSortArrowHtml(colKey) {
+        if (sortKey !== colKey) {
+          return '<span class="inline-flex items-center justify-center w-4 h-4 rounded text-[10px] text-slate-400 group-hover/th:text-slate-700 transition">⇅</span>';
+        }
+        const arrowChar = sortDir === 'DESC' ? '↓' : '↑';
+        return (
+          '<span class="inline-flex items-center justify-center w-4 h-4 rounded-full bg-[#E60012] text-white text-[10px] font-extrabold shadow-sm">' +
+          arrowChar +
+          '</span>'
+        );
+      }
+
+      const grandTotalAwarded = Math.max(
+        1,
+        srcTeams.reduce((sum, t) => sum + Number(t.prizesWon || 0), 0)
+      );
+
+      // 1) หัวตาราง (คลิกเรียงลำดับได้ทุกคอลัมน์)
+      const isTeamSorted = sortKey === '__TEAM__';
+      const isTotalSorted = sortKey === '__TOTAL__';
+
+      document.getElementById('teamPrizeMatrixThead').innerHTML =
+        '<tr class="bg-[#F6F4EF] border-b border-slate-200/90 text-slate-700 select-none">' +
+        '  <th data-sort-key="__TEAM__" onclick="handleMatrixHeaderSort(this.dataset.sortKey)" title="คลิกเพื่อเรียงตามชื่อทีม" ' +
+        '      class="group/th cursor-pointer thai-safe sticky left-0 z-10 py-3 pl-3.5 pr-3 text-left font-bold border-r border-slate-200/80 min-w-[175px] transition-colors ' +
+               (isTeamSorted ? 'bg-[#FFF7ED] border-b-2 border-b-[#E60012]' : 'bg-[#F6F4EF] hover:bg-[#EFECE4]') + '">' +
+        '    <div class="flex items-center justify-between gap-1.5">' +
+        '      <span>ทีม / สังกัด</span>' +
+               renderSortArrowHtml('__TEAM__') +
+        '    </div>' +
+        '  </th>' +
+        groupMetaList
+          .map((gm) => {
+            const isActiveCol = sortKey === gm.name;
+            return (
+              '<th data-sort-key="' + escapeHtml(gm.name) + '" onclick="handleMatrixHeaderSort(this.dataset.sortKey)" ' +
+              '    title="คลิกเพื่อเรียงลำดับทีมตามหมวด ' + escapeHtml(gm.name) + '" ' +
+              '    class="group/th cursor-pointer py-2.5 px-3 text-center whitespace-nowrap min-w-[112px] transition-colors ' +
+                   (isActiveCol ? 'bg-[#FFFBEB] border-b-2 border-b-[#E60012]' : 'hover:bg-[#EFECE4]/80') + '">' +
+              '  <div class="inline-flex items-center justify-center gap-1.5 font-bold ' + (isActiveCol ? 'text-[#B91C1C]' : 'text-slate-800') + '">' +
+              '    <span class="w-2 h-2 rounded-full shrink-0" style="background:' + gm.style.dot + '"></span>' +
+              '    <span class="thai-safe">' + escapeHtml(gm.name) + '</span>' +
+                   renderSortArrowHtml(gm.name) +
+              '  </div>' +
+              '  <div class="text-[10px] font-normal text-slate-400 tabular-nums mt-0.5">รวม ' + gm.awardedQty.toLocaleString() + ' รางวัล</div>' +
+              '</th>'
+            );
+          })
+          .join('') +
+        '  <th data-sort-key="__TOTAL__" onclick="handleMatrixHeaderSort(this.dataset.sortKey)" title="คลิกเพื่อเรียงตามยอดรางวัลรวม" ' +
+        '      class="group/th cursor-pointer thai-safe py-3 pl-3 pr-3.5 text-center font-bold text-slate-900 border-l border-slate-200/80 whitespace-nowrap min-w-[112px] transition-colors ' +
+               (isTotalSorted ? 'bg-rose-100/65 border-b-2 border-b-[#E60012]' : 'bg-rose-50/45 hover:bg-rose-100/50') + '">' +
+        '    <div class="inline-flex items-center justify-center gap-1">' +
+        '      <span>รวมที่ได้รับ</span>' +
+               renderSortArrowHtml('__TOTAL__') +
+        '    </div>' +
+        '  </th>' +
+        '</tr>';
+
+      // 2) เนื้อหาตาราง
+      const colSums = {};
+      groupMetaList.forEach((gm) => { colSums[gm.name] = 0; });
+
+      document.getElementById('teamPrizeMatrixTbody').innerHTML =
+        sortedTeams.length === 0
+          ? '<tr><td colspan="' + (groupMetaList.length + 2) + '" class="py-6 text-center text-slate-400">ยังไม่มีข้อมูลรางวัลรายทีม</td></tr>'
+          : sortedTeams
+              .map((t, rowIdx) => {
+                const rowBg = rowIdx % 2 === 0 ? 'bg-white' : 'bg-[#FAF9F6]';
+                const sharePct = ((Number(t.prizesWon || 0) / grandTotalAwarded) * 100).toFixed(1);
+                const isTopRowHighlight = rowIdx === 0 && sortDir === 'DESC' && sortKey !== '__TEAM__';
+                const rankBadgeCls = isTopRowHighlight
+                  ? 'bg-amber-100 border-amber-300 text-amber-900'
+                  : 'bg-slate-100 border-slate-200 text-slate-600';
+
+                const teamTotal = Math.max(1, Number(t.prizesWon || 0));
+                const miniSegmentsHtml = groupMetaList
+                  .map((gm) => {
+                    const v = Number((t.prizeGroupCounts && t.prizeGroupCounts[gm.name]) || 0);
+                    if (v <= 0) return '';
+                    const wPct = Math.max(6, Math.round((v / teamTotal) * 100));
+                    return '<span class="h-full" style="width:' + wPct + '%;background:' + gm.style.bar + '"></span>';
+                  })
+                  .join('');
+
+                const cellsHtml = groupMetaList
+                  .map((gm) => {
+                    const v = Number((t.prizeGroupCounts && t.prizeGroupCounts[gm.name]) || 0);
+                    colSums[gm.name] += v;
+                    const isSortedCol = sortKey === gm.name;
+                    const colHighlightCls = isSortedCol ? 'bg-amber-50/45 ' : '';
+
+                    if (v <= 0) {
+                      return (
+                        '<td class="' + colHighlightCls + 'py-3 px-2.5 text-center">' +
+                        '  <span class="text-slate-300 text-base leading-none select-none">·</span>' +
+                        '</td>'
+                      );
+                    }
+                    const activeRingCls = isSortedCol ? ' ring-2 ring-[#E60012]/25 scale-105' : '';
+                    return (
+                      '<td class="' + colHighlightCls + 'py-3 px-2.5 text-center">' +
+                      '  <span class="inline-flex items-center justify-center min-w-[34px] px-2.5 py-0.5 rounded-full border text-xs font-bold transition-transform ' + gm.style.pill + activeRingCls + '">' +
+                           v.toLocaleString() +
+                      '  </span>' +
+                      '</td>'
+                    );
+                  })
+                  .join('');
+
+                return (
+                  '<tr class="group ' + rowBg + ' hover:bg-amber-50/40 transition-colors">' +
+                  '  <td class="sticky left-0 z-10 ' + rowBg + ' group-hover:bg-[#FFFDF7] py-3 pl-3.5 pr-3 border-r border-slate-200/75 transition-colors">' +
+                  '    <div class="flex items-center gap-2">' +
+                  '      <span class="w-5 h-5 rounded-full border text-[10px] font-bold flex items-center justify-center shrink-0 ' + rankBadgeCls + '">' + (rowIdx + 1) + '</span>' +
+                  '      <span class="thai-safe font-bold text-slate-800 truncate max-w-[155px] sm:max-w-[210px]" title="' + escapeHtml(t.team) + '">' + escapeHtml(t.team) + '</span>' +
+                  '    </div>' +
+                  '    <div class="mt-1.5 pl-7 flex items-center gap-2">' +
+                  '      <div class="flex-1 max-w-[90px] h-1.5 rounded-full bg-slate-100 overflow-hidden flex">' + miniSegmentsHtml + '</div>' +
+                  '      <span class="text-[10px] text-slate-400 whitespace-nowrap">เช็คอิน ' + Number(t.checkedIn || 0).toLocaleString() + '</span>' +
+                  '    </div>' +
+                  '  </td>' +
+                       cellsHtml +
+                  '  <td class="py-3 pl-3 pr-3.5 text-center ' + (isTotalSorted ? 'bg-rose-50/55' : 'bg-rose-50/20') + ' border-l border-slate-200/75">' +
+                  '    <span class="inline-flex items-center justify-center min-w-[42px] px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-[#E60012] font-bold text-xs">' +
+                         Number(t.prizesWon || 0).toLocaleString() +
+                  '    </span>' +
+                  '    <span class="block text-[10px] text-slate-400 mt-0.5">' + sharePct + '%</span>' +
+                  '  </td>' +
+                  '</tr>'
+                );
+              })
+              .join('');
+
+      // 3) ท้ายตาราง: สรุปยอดรวมทุกหมวด
+      const sumAllTeams = srcTeams.reduce((s, t) => s + Number(t.prizesWon || 0), 0);
+      const tfootEl = document.getElementById('teamPrizeMatrixTfoot');
+      if (tfootEl) {
+        tfootEl.innerHTML =
+          sortedTeams.length === 0
+            ? ''
+            : '<tr class="bg-[#F6F4EF] border-t-2 border-slate-200/90 font-bold text-slate-800">' +
+              '  <td class="thai-safe sticky left-0 z-10 bg-[#F6F4EF] py-3 pl-3.5 pr-3 border-r border-slate-200/80">รวมทุกรางวัลทั้งงาน</td>' +
+              groupMetaList
+                .map(
+                  (gm) =>
+                    '<td class="py-3 px-2.5 text-center ' + (sortKey === gm.name ? 'bg-[#FFFBEB] text-[#B91C1C]' : 'text-slate-800') + '">' +
+                    Number(colSums[gm.name] || 0).toLocaleString() +
+                    '</td>'
+                )
+                .join('') +
+              '  <td class="py-3 pl-3 pr-3.5 text-center text-[#E60012] bg-rose-50/60 border-l border-slate-200/80 text-sm">' +
+                   sumAllTeams.toLocaleString() +
+              '  </td>' +
+              '</tr>';
+      }
+
+      // 4) มุมมองการ์ดรายทีม (เรียงลำดับตามหัวตารางที่เลือกเช่นเดียวกัน)
+      const cardsWrapEl = document.getElementById('teamPrizeCardsWrap');
+      if (cardsWrapEl) {
+        cardsWrapEl.innerHTML = sortedTeams
+          .map((t, idx) => {
+            const activeBadges = groupMetaList
+              .map((gm) => {
+                const v = Number((t.prizeGroupCounts && t.prizeGroupCounts[gm.name]) || 0);
+                if (v <= 0) return '';
+                const isSortedPill = sortKey === gm.name ? ' ring-2 ring-[#E60012]/30' : '';
+                return (
+                  '<span class="thai-safe inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[11px] font-semibold ' + gm.style.pill + isSortedPill + '">' +
+                  '  <span class="w-1.5 h-1.5 rounded-full" style="background:' + gm.style.dot + '"></span>' +
+                  '  <span>' + escapeHtml(gm.name) + ':</span>' +
+                  '  <strong class="font-bold">' + v.toLocaleString() + '</strong>' +
+                  '</span>'
+                );
+              })
+              .filter(Boolean)
+              .join('');
+
+            return (
+              '<div class="rounded-2xl border border-slate-200/85 bg-[#FCFBF9] p-3.5 space-y-2.5">' +
+              '  <div class="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/60">' +
+              '    <div class="flex items-center gap-2 min-w-0">' +
+              '      <span class="w-5 h-5 rounded-full bg-white border border-slate-200 text-[10px] font-bold text-slate-600 flex items-center justify-center shrink-0">' + (idx + 1) + '</span>' +
+              '      <span class="thai-safe text-xs font-bold text-slate-900 truncate">' + escapeHtml(t.team) + '</span>' +
+              '    </div>' +
+              '    <span class="shrink-0 px-2.5 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-[#E60012] text-xs font-bold">รวม ' + Number(t.prizesWon || 0).toLocaleString() + ' รางวัล</span>' +
+              '  </div>' +
+              '  <div class="flex flex-wrap gap-1.5">' +
+                   (activeBadges || '<span class="thai-safe text-[11px] text-slate-400">ยังไม่มีรายการรางวัล</span>') +
+              '  </div>' +
+              '</div>'
+            );
+          })
+          .join('');
+      }
+
+      switchTeamMatrixMode(reportState.matrixViewMode);
     }
 
     function renderTopTagsBarsHtml(tagArray, barHex, emptyText) {
