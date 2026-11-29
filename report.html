@@ -13,6 +13,9 @@
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
 
+  <!-- SheetJS สำหรับส่งออกรายงานสรุปเป็นไฟล์ Excel (.xlsx) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
   <script>
     tailwind.config = {
       theme: {
@@ -99,7 +102,37 @@
       transform: rotate(180deg);
     }
 
-    /* Skeleton Shimmer */
+    /* ป๊อปอัปต้อนรับผู้บริหารแบบนุ่มนวล 60fps */
+    .exec-modal-backdrop {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.28s ease;
+    }
+    .exec-modal-backdrop.is-open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .exec-modal-panel {
+      transform: translate3d(0, 18px, 0) scale(0.96);
+      transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .exec-modal-backdrop.is-open .exec-modal-panel {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+
+    /* แถบตรึงหัวข้อรายงาน + 4 กล่อง KPI ด้านบนเมื่อเลื่อนหน้าจอลง */
+    .sticky-overview-dock {
+      transform: translate3d(0, -115%, 0);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
+    }
+    .sticky-overview-dock.is-pinned {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
     @keyframes pulseSoft {
       0%, 100% { opacity: 0.55; }
       50% { opacity: 1; }
@@ -107,52 +140,140 @@
     .skeleton-pulse {
       animation: pulseSoft 1.6s ease-in-out infinite;
     }
-
-    /* สำหรับสั่งพิมพ์รายงานออกเป็น PDF สะอาดตา */
-    @media print {
-      body {
-        background: #FFFFFF !important;
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
-      }
-      .no-print {
-        display: none !important;
-      }
-      .drawer-grid {
-        grid-template-rows: 1fr !important;
-        opacity: 1 !important;
-      }
-      .minimal-card {
-        box-shadow: none !important;
-        break-inside: avoid;
-      }
-    }
   </style>
 </head>
 
 <body class="min-h-screen pb-16">
   <!-- ==================================================================== -->
-  <!-- ADMIN EMAIL BUILDER BAR: แสดงเฉพาะเมื่อเปิดลิงก์ ?email=1 สำหรับสร้างหน้าอีเมล -->
+  <!-- ADMIN EMAIL BUILDER BAR: แสดงเฉพาะเมื่อเปิดลิงก์ ?email=1 เท่านั้น       -->
   <!-- ==================================================================== -->
-  <div id="emailBuilderTopBar" class="hidden no-print sticky top-0 z-40 bg-slate-900 text-white border-b border-amber-400/40 px-4 py-2.5 shadow-lg">
+  <div id="emailBuilderTopBar" class="hidden sticky top-0 z-50 bg-slate-900 text-white border-b border-amber-400/40 px-4 py-2.5 shadow-lg">
     <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
       <div class="flex items-center gap-2 text-xs">
         <span class="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-bold">EMAIL BUILDER</span>
         <span class="thai-safe text-slate-200">โหมดเตรียมส่งอีเมลผู้บริหาร (ผู้บริหารที่เปิดลิงก์ปกติจะไม่เห็นแถบนี้)</span>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <label class="inline-flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-xl px-2.5 py-1">
+          <span class="text-slate-300">งบที่ประหยัดได้ (฿):</span>
+          <input
+            id="adminBudgetInput"
+            type="number"
+            step="1000"
+            min="0"
+            oninput="handleBudgetInputChange(this.value)"
+            class="w-24 bg-transparent text-amber-300 font-bold focus:outline-none tabular-nums"
+          />
+        </label>
         <button
           type="button"
           onclick="openEmailModal()"
           class="thai-safe px-3.5 py-1.5 rounded-xl bg-[#E60012] hover:bg-[#C4000F] text-white text-xs font-semibold shadow-sm transition"
         >
-          ✉️ เปิดคัดลอกการ์ดหน้าอีเมล (ดึงตัวเลขจริงอัตโนมัติ)
+          ✉️ เปิดคัดลอกการ์ดหน้าอีเมล
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Toast แจ้งสถานะสั้นๆ มุมขวาล่าง -->
+  <!-- ==================================================================== -->
+  <!-- STICKY DOCK: ตรึงหัวข้อหลัก + 4 กล่อง KPI ไว้ด้านบนตลอดเมื่อเลื่อนหน้าจอลง -->
+  <!-- ==================================================================== -->
+  <div
+    id="stickyOverviewDock"
+    class="sticky-overview-dock fixed inset-x-0 top-0 z-30 bg-[#FAF9F6]/95 backdrop-blur-md border-b border-slate-200/90 shadow-[0_10px_28px_-12px_rgba(15,23,42,0.14)]"
+  >
+    <div class="max-w-5xl mx-auto px-3.5 sm:px-6 py-2.5 space-y-2">
+      <!-- แถวบน: โลโก้ True + ชื่อหัวข้อหลัก + ปุ่มเปิดป๊อปอัปไฮไลท์ -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="inline-flex items-center px-2.5 py-1 rounded-xl bg-gradient-to-r from-[#E60012] to-[#B8000E] shrink-0">
+            <img
+              src="https://img2.pic.in.th/True--W9082df0ce2da3b92.png"
+              alt="True"
+              onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');"
+              class="h-3.5 sm:h-4 w-auto object-contain"
+            />
+            <span class="hidden text-white font-bold text-xs">true</span>
+          </span>
+          <h2 id="stickyEventTitle" class="thai-safe text-xs sm:text-[15px] font-bold text-slate-900 truncate">
+            สรุปภาพรวมการจัดงาน Operations New Year Party 2027
+          </h2>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onclick="openWelcomePopup()"
+            class="thai-safe inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200/90 text-[#9A6B08] text-[11px] font-semibold transition"
+          >
+            <span>✨</span>
+            <span class="hidden sm:inline">ดูไฮไลท์สรุป</span>
+            <span class="sm:hidden">ไฮไลท์</span>
+          </button>
+          <button
+            type="button"
+            onclick="window.scrollTo({ top: 0, behavior: 'smooth' })"
+            class="w-7 h-7 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 text-xs font-bold flex items-center justify-center transition"
+            title="กลับขึ้นด้านบนสุด"
+          >
+            ↑
+          </button>
+        </div>
+      </div>
+
+      <!-- แถวล่าง: 4 กล่องสรุปตัวชี้วัดหลัก (ตรึงค้าง ไม่ไหลหาย) -->
+      <div class="grid grid-cols-4 gap-1.5 sm:gap-2.5 tabular-nums">
+        <!-- กล่อง 1: ผู้ลงทะเบียน -->
+        <div class="rounded-xl bg-white border border-rose-100 px-2.5 py-1.5 sm:px-3 sm:py-2 flex items-center justify-between gap-1.5 shadow-sm">
+          <div class="min-w-0">
+            <p class="thai-safe text-[10px] sm:text-[11px] text-slate-500 truncate">ผู้ลงทะเบียน</p>
+            <p class="text-xs sm:text-base font-bold text-slate-900 truncate">
+              <span id="stickyRegCount">0</span>
+              <span id="stickyRegPct" class="hidden md:inline text-[11px] font-semibold text-[#E60012] ml-1">(0%)</span>
+            </p>
+          </div>
+          <span class="hidden sm:flex w-6 h-6 rounded-lg bg-rose-50 text-[#E60012] items-center justify-center text-xs font-bold shrink-0">QR</span>
+        </div>
+
+        <!-- กล่อง 2: เข้าร่วมงาน -->
+        <div class="rounded-xl bg-white border border-emerald-100 px-2.5 py-1.5 sm:px-3 sm:py-2 flex items-center justify-between gap-1.5 shadow-sm">
+          <div class="min-w-0">
+            <p class="thai-safe text-[10px] sm:text-[11px] text-slate-500 truncate">เข้าร่วมงาน</p>
+            <p class="text-xs sm:text-base font-bold text-emerald-700 truncate">
+              <span id="stickyCheckInCount">0</span>
+              <span id="stickyCheckInPct" class="hidden md:inline text-[11px] font-semibold text-emerald-600 ml-1">(0%)</span>
+            </p>
+          </div>
+          <span class="hidden sm:flex w-6 h-6 rounded-lg bg-emerald-50 text-emerald-700 items-center justify-center text-xs font-bold shrink-0">✓</span>
+        </div>
+
+        <!-- กล่อง 3: ของรางวัล -->
+        <div class="rounded-xl bg-white border border-amber-200/80 px-2.5 py-1.5 sm:px-3 sm:py-2 flex items-center justify-between gap-1.5 shadow-sm">
+          <div class="min-w-0">
+            <p class="thai-safe text-[10px] sm:text-[11px] text-slate-500 truncate">ของรางวัล</p>
+            <p class="text-xs sm:text-base font-bold text-slate-900 truncate">
+              <span id="stickyPrizeAwarded">0</span><span id="stickyPrizeTarget" class="text-[10px] sm:text-xs font-normal text-slate-400">/251</span>
+            </p>
+          </div>
+          <span class="hidden sm:flex w-6 h-6 rounded-lg bg-amber-50 text-amber-700 items-center justify-center text-xs shrink-0">🎁</span>
+        </div>
+
+        <!-- กล่อง 4: ความพึงพอใจ -->
+        <div class="rounded-xl bg-amber-50/70 border border-amber-200 px-2.5 py-1.5 sm:px-3 sm:py-2 flex items-center justify-between gap-1.5 shadow-sm">
+          <div class="min-w-0">
+            <p class="thai-safe text-[10px] sm:text-[11px] text-amber-900/80 truncate">ความพึงพอใจ</p>
+            <p class="text-xs sm:text-base font-bold text-slate-900 truncate">
+              ★ <span id="stickyCsatAvg">0.00</span>
+            </p>
+          </div>
+          <span id="stickyCsatCountBadge" class="hidden lg:inline-block px-1.5 py-0.5 rounded-md bg-white text-[10px] font-semibold text-amber-900 shrink-0">0 ท่าน</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast แจ้งสถานะมุมขวาล่าง -->
   <div
     id="reportToast"
     class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-2 transition-all duration-200 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-medium"
@@ -161,15 +282,270 @@
   </div>
 
   <!-- ==================================================================== -->
+  <!-- OPTIONAL PIN LOCK OVERLAY (ทำงานเฉพาะเมื่อตั้ง REQUIRE_ACCESS_LOCK: true) -->
+  <!-- ==================================================================== -->
+  <div id="pinLockOverlay" class="hidden fixed inset-0 z-50 bg-[#FAF9F6] flex items-center justify-center p-4">
+    <div class="minimal-card max-w-sm w-full p-6 text-center space-y-4">
+      <span class="inline-flex items-center px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-[#E60012] to-[#B8000E] shadow-sm mx-auto">
+        <img src="https://img2.pic.in.th/True--W9082df0ce2da3b92.png" alt="True" class="h-5 w-auto object-contain" />
+      </span>
+      <div>
+        <h2 class="thai-safe text-lg font-bold text-slate-900">รายงานสรุปผลผู้บริหาร</h2>
+        <p class="thai-safe text-xs text-slate-500 mt-0.5">กรุณาระบุรหัสเข้าชมรายงาน (Access PIN)</p>
+      </div>
+      <input
+        id="pinUnlockInput"
+        type="password"
+        maxlength="10"
+        placeholder="รหัสเข้าชม (เช่น 2026)"
+        onkeydown="if(event.key==='Enter') verifyAccessPin()"
+        class="w-full text-center tracking-widest text-base font-bold rounded-2xl bg-slate-50 border border-slate-200 px-4 py-2.5 focus:outline-none focus:border-[#E60012]"
+      />
+      <p id="pinErrorMsg" class="hidden thai-safe text-xs text-rose-600 font-semibold">รหัสไม่ถูกต้อง กรุณาลองอีกครั้ง</p>
+      <button
+        type="button"
+        onclick="verifyAccessPin()"
+        class="thai-safe w-full py-2.5 rounded-2xl bg-[#E60012] hover:bg-[#C4000F] text-white text-xs font-bold shadow-sm transition"
+      >
+        เข้าชมรายงานสรุปผล
+      </button>
+    </div>
+  </div>
+
+  <!-- ==================================================================== -->
+  <!-- EXECUTIVE BRIEFING WELCOME POPUP (เด้งต้อนรับพร้อมภาพวาดเวกเตอร์มืออาชีพ) -->
+  <!-- ==================================================================== -->
+  <div
+    id="execWelcomeBackdrop"
+    onclick="if(event.target === event.currentTarget) closeWelcomePopup()"
+    class="exec-modal-backdrop fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[4px] p-3.5 sm:p-6 flex items-center justify-center overflow-y-auto"
+  >
+    <div class="exec-modal-panel w-full max-w-4xl rounded-[30px] bg-[#FAF9F6] border border-[#EAE7E1] shadow-[0_28px_70px_rgba(15,23,42,0.38)] overflow-hidden my-auto max-h-[92vh] flex flex-col">
+      <!-- ส่วนหัวป๊อปอัป -->
+      <div class="bg-white px-5 sm:px-7 pt-5 pb-4 border-b border-slate-200/80 flex items-start justify-between gap-4 shrink-0">
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center px-3 py-1 rounded-xl bg-gradient-to-r from-[#E60012] to-[#B8000E]">
+              <img src="https://img2.pic.in.th/True--W9082df0ce2da3b92.png" alt="True" class="h-4 sm:h-4.5 w-auto object-contain" />
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[#9A6B08] text-[10.5px] font-bold tracking-wider uppercase">
+              ✦ EXECUTIVE BRIEFING HIGHLIGHTS
+            </span>
+          </div>
+          <h2 id="popupEventTitle" class="thai-safe text-lg sm:text-2xl font-bold text-slate-900">
+            บทสรุปความสำเร็จการจัดงาน Operations New Year Party 2027
+          </h2>
+          <p class="thai-safe text-xs text-slate-500">
+            สรุป 3 ผลลัพธ์สำคัญแบบ Real-time จากฐานข้อมูลงาน • กดปุ่ม ✕ มุมขวาบนเพื่อเข้าดูรายละเอียดรายทีม
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onclick="closeWelcomePopup()"
+          class="w-9 h-9 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-[#E60012] flex items-center justify-center transition shrink-0"
+          title="ปิดหน้าต่างสรุป"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- เนื้อหาป๊อปอัป: 3 การ์ดภาพวาดขนาดใหญ่ระดับ Editorial Infographic -->
+      <div class="p-4 sm:p-6 overflow-y-auto space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+
+          <!-- การ์ดไฮไลท์ 1: การเข้าร่วมงานและระบบสแกนไร้คิว -->
+          <article class="bg-white rounded-[24px] border border-emerald-200/80 p-4 flex flex-col justify-between gap-3 shadow-sm">
+            <div class="space-y-3">
+              <!-- ภาพวาดเวกเตอร์ขนาดใหญ่: สมาร์ตโฟน VIP QR Pass & Fast Scan -->
+              <div class="rounded-2xl bg-gradient-to-br from-emerald-50/90 via-[#F4FBF7] to-teal-50/60 border border-emerald-100 overflow-hidden">
+                <svg class="w-full h-36 sm:h-40" viewBox="0 0 320 168" fill="none">
+                  <circle cx="260" cy="34" r="44" fill="#D1FAE5" fill-opacity="0.55" />
+                  <circle cx="58" cy="136" r="38" fill="#FEE2E2" fill-opacity="0.38" />
+                  <!-- กราฟแท่งจำลองช่วงพีคด้านซ้าย -->
+                  <rect x="28" y="96" width="58" height="48" rx="10" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.5" />
+                  <rect x="38" y="122" width="7" height="13" rx="2" fill="#6EE7B7" />
+                  <rect x="49" y="112" width="7" height="23" rx="2" fill="#34D399" />
+                  <rect x="60" y="104" width="7" height="31" rx="2" fill="#E60012" />
+                  <rect x="71" y="116" width="7" height="19" rx="2" fill="#10B981" />
+                  <!-- สมาร์ตโฟนตรงกลาง -->
+                  <rect x="108" y="16" width="104" height="136" rx="18" fill="#1E293B" />
+                  <rect x="114" y="24" width="92" height="120" rx="13" fill="#FFFFFF" />
+                  <rect x="114" y="24" width="92" height="26" rx="12" fill="#E60012" />
+                  <rect x="138" y="19" width="44" height="4" rx="2" fill="#0F172A" />
+                  <text x="160" y="41" text-anchor="middle" fill="#FFFFFF" font-size="9.5" font-weight="700" font-family="Prompt, sans-serif">VIP SMART PASS</text>
+                  <!-- กรอบ QR Code -->
+                  <rect x="135" y="58" width="50" height="50" rx="8" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5" />
+                  <rect x="142" y="65" width="13" height="13" rx="2.5" stroke="#1E293B" stroke-width="2.2" />
+                  <rect x="165" y="65" width="13" height="13" rx="2.5" stroke="#E60012" stroke-width="2.2" />
+                  <rect x="142" y="88" width="13" height="13" rx="2.5" stroke="#1E293B" stroke-width="2.2" />
+                  <rect x="165" y="88" width="6" height="6" rx="1" fill="#059669" />
+                  <rect x="173" y="95" width="6" height="6" rx="1" fill="#1E293B" />
+                  <!-- เส้นเลเซอร์สแกนสีเขียวมรกต -->
+                  <line x1="122" y1="83" x2="198" y2="83" stroke="#10B981" stroke-width="2.5" stroke-linecap="round" />
+                  <rect x="128" y="116" width="64" height="16" rx="8" fill="#ECFDF5" stroke="#6EE7B7" stroke-width="1.2" />
+                  <text x="160" y="127" text-anchor="middle" fill="#047857" font-size="8.5" font-weight="700" font-family="Prompt, sans-serif">✓ CHECKED-IN</text>
+                  <!-- ป้ายความเร็วสแกนด้านขวา -->
+                  <circle cx="236" cy="56" r="21" fill="#10B981" stroke="#FFFFFF" stroke-width="3" />
+                  <path d="M228 56.5L233.5 62L245 50.5" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+                  <rect x="218" y="88" width="76" height="30" rx="10" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.5" />
+                  <text x="256" y="102" text-anchor="middle" fill="#059669" font-size="9.5" font-weight="700" font-family="Prompt, sans-serif">&lt; 2 วินาที/คน</text>
+                  <text x="256" y="113" text-anchor="middle" fill="#64748B" font-size="7.8" font-family="Prompt, sans-serif">ไร้คิวสะสมหน้างาน</text>
+                </svg>
+              </div>
+
+              <div class="space-y-1 px-0.5">
+                <span class="inline-block text-[10.5px] font-bold uppercase tracking-wider text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                  1. SMART ATTENDANCE
+                </span>
+                <p class="tabular-nums text-2xl sm:text-[26px] font-bold text-slate-900 pt-0.5">
+                  <span id="popCheckInRate">0%</span>
+                  <span class="text-xs font-medium text-slate-500">เข้าร่วมงานจริง</span>
+                </p>
+                <p id="popAttendanceDesc" class="thai-safe text-xs text-slate-600">
+                  สแกนเข้างานจริง 0 ท่าน (จากผู้แจ้งร่วมงาน 0 ท่าน) จัดการช่วงพีคได้ราบรื่นไร้คอขวด
+                </p>
+              </div>
+            </div>
+
+            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+              <span id="popRegTotalMeta">ลงทะเบียนรวม 0 ท่าน</span>
+              <span id="popPeakMeta" class="font-semibold text-emerald-700">สแกนไว &lt; 2 วิ/ท่าน</span>
+            </div>
+          </article>
+
+          <!-- การ์ดไฮไลท์ 2: ความสุขของพนักงานและสิทธิ์รางวัลเท่าเทียม -->
+          <article class="bg-white rounded-[24px] border border-amber-200/90 p-4 flex flex-col justify-between gap-3 shadow-sm">
+            <div class="space-y-3">
+              <!-- ภาพวาดเวกเตอร์ขนาดใหญ่: ถ้วยรางวัลทองคำ 24K + กล่องของขวัญ + ดาวความพึงพอใจ -->
+              <div class="rounded-2xl bg-gradient-to-br from-amber-50/90 via-[#FFFDF7] to-rose-50/50 border border-amber-200/70 overflow-hidden">
+                <svg class="w-full h-36 sm:h-40" viewBox="0 0 320 168" fill="none">
+                  <circle cx="160" cy="86" r="58" fill="#FEF3C7" fill-opacity="0.6" />
+                  <path d="M72 34L75 42L83 45L75 48L72 56L69 48L61 45L69 42L72 34Z" fill="#F59E0B" fill-opacity="0.55" />
+                  <path d="M254 30L256.5 36.5L263 39L256.5 41.5L254 48L251.5 41.5L245 39L251.5 36.5L254 30Z" fill="#E60012" fill-opacity="0.45" />
+                  <!-- กล่องของขวัญด้านซ้าย -->
+                  <rect x="44" y="96" width="54" height="44" rx="8" fill="#FFFFFF" stroke="#E60012" stroke-width="1.8" />
+                  <rect x="40" y="86" width="62" height="12" rx="4" fill="#FFE4E6" stroke="#E60012" stroke-width="1.6" />
+                  <line x1="71" y1="86" x2="71" y2="140" stroke="#E60012" stroke-width="3" />
+                  <path d="M71 86C63 76 54 80 58 86M71 86C79 76 88 80 84 86" stroke="#E60012" stroke-width="1.8" stroke-linecap="round" />
+                  <!-- ถ้วยรางวัลทองคำตรงกลาง -->
+                  <path d="M126 38H194V78C194 96.8 178.8 112 160 112C141.2 112 126 96.8 126 78V38Z" fill="#FDE047" stroke="#D97706" stroke-width="2.2" />
+                  <path d="M126 48H110C103.4 48 98 53.4 98 60C98 68.8 105.2 76 114 76H126M194 48H210C216.6 48 222 53.4 222 60C222 68.8 214.8 76 206 76H194" stroke="#D97706" stroke-width="2.2" stroke-linecap="round" />
+                  <path d="M160 54L164.2 63L174 64.2L166.8 71L168.6 80.8L160 76L151.4 80.8L153.2 71L146 64.2L155.8 63L160 54Z" fill="#FFFFFF" stroke="#B45309" stroke-width="1.4" />
+                  <path d="M160 112V134" stroke="#B45309" stroke-width="4" />
+                  <rect x="134" y="134" width="52" height="10" rx="5" fill="#D97706" />
+                  <!-- การ์ดใบหน้ายิ้มระดับ 5 ด้านขวา -->
+                  <rect x="214" y="76" width="76" height="64" rx="14" fill="#FFFFFF" stroke="#F59E0B" stroke-width="1.8" />
+                  <circle cx="252" cy="101" r="14" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.8" />
+                  <path d="M245.5 98.5C246.8 96.2 249.2 96.2 250.5 98.5M253.5 98.5C254.8 96.2 257.2 96.2 258.5 98.5" stroke="#78350F" stroke-width="1.8" stroke-linecap="round" />
+                  <path d="M246.5 104C248.5 108 255.5 108 257.5 104" stroke="#78350F" stroke-width="1.9" stroke-linecap="round" />
+                  <text x="252" y="130" text-anchor="middle" fill="#92400E" font-size="9" font-weight="700" font-family="Prompt, sans-serif">HAPPY TEAM</text>
+                </svg>
+              </div>
+
+              <div class="space-y-1 px-0.5">
+                <span class="inline-block text-[10.5px] font-bold uppercase tracking-wider text-[#9A6B08] bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                  2. HAPPINESS &amp; FAIR REWARDS
+                </span>
+                <p class="tabular-nums text-2xl sm:text-[26px] font-bold text-slate-900 pt-0.5">
+                  ★ <span id="popCsatScore">0.00</span>
+                  <span class="text-xs font-medium text-slate-500">/ 5.0 คะแนน</span>
+                </p>
+                <p id="popRewardFairnessDesc" class="thai-safe text-xs text-slate-600">
+                  ส่งมอบครบ 251 รางวัล ผู้ลงทะเบียนทุกคนมีสิทธิ์ลุ้นเท่าเทียมกัน 100% กระจายครบทุกทีม
+                </p>
+              </div>
+            </div>
+
+            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+              <span id="popPositivePctMeta">ประทับใจ 0%</span>
+              <span id="popWinRateRegMeta" class="font-semibold text-[#9A6B08]">โอกาสได้รางวัลเฉลี่ย 0%</span>
+            </div>
+          </article>
+
+          <!-- การ์ดไฮไลท์ 3: ประหยัดงบประมาณองค์กร & นวัตกรรมพัฒนาเอง 100% -->
+          <article class="bg-white rounded-[24px] border border-rose-200/80 p-4 flex flex-col justify-between gap-3 shadow-sm">
+            <div class="space-y-3">
+              <!-- ภาพวาดเวกเตอร์ขนาดใหญ่: แพลตฟอร์ม In-House 6 โมดูล & โล่ประหยัดงบองค์กร -->
+              <div class="rounded-2xl bg-gradient-to-br from-rose-50/85 via-[#FFFBFB] to-slate-100/70 border border-rose-100 overflow-hidden">
+                <svg class="w-full h-36 sm:h-40" viewBox="0 0 320 168" fill="none">
+                  <circle cx="76" cy="42" r="40" fill="#FFE4E6" fill-opacity="0.65" />
+                  <circle cx="252" cy="126" r="44" fill="#FEF3C7" fill-opacity="0.5" />
+                  <!-- หน้าจอระบบ In-House 6 โมดูล -->
+                  <rect x="34" y="26" width="166" height="114" rx="14" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="2" />
+                  <rect x="34" y="26" width="166" height="24" rx="12" fill="#1E293B" />
+                  <circle cx="48" cy="38" r="3.2" fill="#FB7185" />
+                  <circle cx="59" cy="38" r="3.2" fill="#FBBF24" />
+                  <circle cx="70" cy="38" r="3.2" fill="#34D399" />
+                  <text x="132" y="41.5" text-anchor="middle" fill="#F8FAFC" font-size="8.2" font-weight="700" font-family="Prompt, sans-serif">IN-HOUSE SMART EVENT</text>
+                  <!-- 6 โมดูลย่อย -->
+                  <rect x="48" y="60" width="42" height="30" rx="6" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1.3" />
+                  <rect x="96" y="60" width="42" height="30" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1.3" />
+                  <rect x="144" y="60" width="42" height="30" rx="6" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1.3" />
+                  <rect x="48" y="96" width="42" height="30" rx="6" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1.3" />
+                  <rect x="96" y="96" width="42" height="30" rx="6" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1.3" />
+                  <rect x="144" y="96" width="42" height="30" rx="6" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1.3" />
+                  <path d="M63 75H75M112 75L116 79L123 71M160 71L163 79H167" stroke="#E60012" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M63 111H75M111 114L117 107L123 112M159 111H171" stroke="#334155" stroke-width="1.7" stroke-linecap="round" />
+                  <!-- โล่ประหยัดงบองค์กรด้านขวา -->
+                  <path d="M244 32L284 46V82C284 108 266.5 128.5 244 138C221.5 128.5 204 108 204 82V46L244 32Z" fill="#E60012" stroke="#FFFFFF" stroke-width="3" />
+                  <circle cx="244" cy="76" r="19" fill="#FEF08A" />
+                  <text x="244" y="83" text-anchor="middle" fill="#99000D" font-size="20" font-weight="800" font-family="Prompt, sans-serif">฿</text>
+                  <rect x="210" y="103" width="68" height="17" rx="8.5" fill="#FFFFFF" />
+                  <text x="244" y="114.5" text-anchor="middle" fill="#E60012" font-size="8.2" font-weight="800" font-family="Prompt, sans-serif">ZERO VENDOR</text>
+                </svg>
+              </div>
+
+              <div class="space-y-1 px-0.5">
+                <span class="inline-block text-[10.5px] font-bold uppercase tracking-wider text-[#E60012] bg-rose-50 border border-rose-200 px-2.5 py-0.5 rounded-full">
+                  3. COST SAVING &amp; INNOVATION
+                </span>
+                <p class="tabular-nums text-2xl sm:text-[26px] font-bold text-[#E60012] pt-0.5">
+                  ~<span id="popBudgetSavedNum">85,000</span>
+                  <span class="text-xs font-medium text-slate-500">บาท ประหยัดงบ</span>
+                </p>
+                <p class="thai-safe text-xs text-slate-600">
+                  พัฒนาเองภายใน 100% ครบ 6 โมดูลบน LINE OA ไม่ต้องเช่าระบบภายนอก ลดการพิมพ์กระดาษเป็นศูนย์
+                </p>
+              </div>
+            </div>
+
+            <div class="pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+              <span>Paperless E-Ticket 100%</span>
+              <span class="font-semibold text-[#E60012]">ต่อยอดใช้งานถัดไปได้ทันที</span>
+            </div>
+          </article>
+
+        </div>
+      </div>
+
+      <!-- ส่วนท้ายป๊อปอัป -->
+      <div class="bg-white px-5 sm:px-7 py-3.5 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <p class="thai-safe text-[11.5px] text-slate-500">
+          พัฒนาระบบและประมวลผลข้อมูลสดโดย <strong class="text-slate-700">ทีม Channel Academy &amp; Communication</strong>
+        </p>
+        <button
+          type="button"
+          onclick="closeWelcomePopup()"
+          class="thai-safe px-5 py-2.5 rounded-2xl bg-gradient-to-r from-[#E60012] to-[#B8000E] hover:brightness-105 text-white text-xs sm:text-[13px] font-bold shadow-md transition active:scale-95"
+        >
+          เข้าสู่หน้ารายงานสรุปผลฉบับเต็ม →
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================== -->
   <!-- MAIN CONTAINER                                                       -->
   <!-- ==================================================================== -->
   <div class="max-w-5xl mx-auto px-4 sm:px-6 pt-6 sm:pt-9 space-y-6">
 
     <!-- ================================================================== -->
-    <!-- HERO HEADER: มินิมอลภาพวาด + โลโก้ True บนป้ายแดง + สถานะอัปเดตสด      -->
+    <!-- HERO HEADER: มินิมอลภาพวาด + โลโก้ True บนป้ายแดง + ปุ่ม Export Excel -->
     <!-- ================================================================== -->
     <header class="minimal-card p-6 sm:p-8 relative overflow-hidden">
-      <!-- ภาพวาดเส้นมินิมอลตกแต่งมุมขวาหลังการ์ด -->
       <svg class="pointer-events-none absolute -right-4 -bottom-4 w-48 h-48 sm:w-60 sm:h-60 opacity-90" viewBox="0 0 220 220" fill="none" aria-hidden="true">
         <circle cx="155" cy="145" r="72" fill="#FFF8EB" />
         <circle cx="165" cy="80" r="36" fill="#FFF1F2" />
@@ -182,10 +558,9 @@
         <path d="M155 122C167 106 182 112 175 122C170 124 161 123 155 122Z" stroke="#E60012" stroke-width="2" fill="#FFF1F2" />
       </svg>
 
-      <div class="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+      <div class="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
         <div class="space-y-3 max-w-2xl">
           <div class="flex flex-wrap items-center gap-2.5">
-            <!-- ป้ายโลโก้ True สีขาวบนพื้นแดงทรู คมชัด 100% -->
             <span class="inline-flex items-center px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-[#E60012] to-[#B8000E] shadow-sm">
               <img
                 src="https://img2.pic.in.th/True--W9082df0ce2da3b92.png"
@@ -212,8 +587,38 @@
           </div>
         </div>
 
-        <!-- สถานะซิงก์ข้อมูลสด & ปุ่มเครื่องมือ -->
-        <div class="flex flex-wrap items-center gap-2 self-start md:self-center no-print">
+        <!-- ปุ่มควบคุมด้านขวา (ไม่มีปุ่มพิมพ์/PDF ตามที่กำหนด) -->
+        <div class="flex flex-wrap items-center gap-2 self-start lg:self-center">
+          <button
+            type="button"
+            onclick="openWelcomePopup()"
+            class="thai-safe inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200/90 text-xs font-semibold text-[#9A6B08] transition"
+          >
+            <span>✨</span>
+            <span>เปิดการ์ดไฮไลท์</span>
+          </button>
+
+          <a
+            id="btnPhotoAlbum"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="hidden thai-safe items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200/90 text-xs font-medium text-slate-700 transition"
+          >
+            <span>📸</span>
+            <span>ภาพบรรยากาศงาน</span>
+          </a>
+
+          <button
+            type="button"
+            onclick="exportExecutiveExcel()"
+            class="thai-safe inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200/90 text-xs font-semibold text-emerald-800 transition"
+            title="ดาวน์โหลดตารางสรุปผลทั้งหมดเป็นไฟล์ Excel (.xlsx)"
+          >
+            <span>📥</span>
+            <span>Export Excel</span>
+          </button>
+
           <button
             type="button"
             onclick="fetchExecutiveReport(true)"
@@ -223,18 +628,6 @@
             <span id="liveDot" class="w-2 h-2 rounded-full bg-emerald-500"></span>
             <span id="updatedAtLabel" class="thai-safe tabular-nums">กำลังเชื่อมต่อฐานข้อมูล...</span>
             <span id="syncSpinIcon" class="text-slate-400 text-xs">↻</span>
-          </button>
-
-          <button
-            type="button"
-            onclick="window.print()"
-            class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-white hover:bg-slate-50 border border-slate-200/90 text-xs font-medium text-slate-600 transition"
-            title="พิมพ์หรือบันทึกเป็นไฟล์ PDF"
-          >
-            <svg class="w-3.5 h-3.5 text-slate-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z" />
-            </svg>
-            <span>พิมพ์ / PDF</span>
           </button>
         </div>
       </div>
@@ -260,7 +653,7 @@
     </div>
 
     <!-- ================================================================== -->
-    <!-- REPORT MAIN CONTENT (ซ่อนระหว่างโหลดครั้งแรก แสดงเมื่อข้อมูลจริงพร้อม)   -->
+    <!-- REPORT MAIN CONTENT (ไม่มีกล่องไฮไลท์ซ้ำซ้อนบนหน้าหลักเมื่อปิดป๊อปอัป) -->
     <!-- ================================================================== -->
     <main id="reportMainContent" class="hidden space-y-6">
 
@@ -268,7 +661,7 @@
       <!-- SECTION 1: กล่องสรุปภาพรวมมินิมอลภาพวาด (4 Illustrated KPI Cards)  -->
       <!-- ================================================================ -->
       <section class="space-y-3.5">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div id="kpiCardsAnchor" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
 
           <!-- KPI 1: ลงทะเบียนผ่าน LINE -->
           <article class="minimal-card p-5 flex flex-col justify-between gap-3">
@@ -280,7 +673,6 @@
                   <span class="text-xs font-normal text-slate-400">ท่าน</span>
                 </p>
               </div>
-              <!-- ภาพวาดมินิมอล: บัตร E-Ticket QR -->
               <div class="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
                 <svg class="w-7 h-7" viewBox="0 0 36 36" fill="none">
                   <rect x="8" y="4" width="20" height="28" rx="4.5" fill="#FFFFFF" stroke="#E60012" stroke-width="1.8" />
@@ -308,7 +700,6 @@
                   <span class="text-xs font-normal text-slate-400">ท่าน</span>
                 </p>
               </div>
-              <!-- ภาพวาดมินิมอล: สแกนเช็คอินสำเร็จ -->
               <div class="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
                 <svg class="w-7 h-7" viewBox="0 0 36 36" fill="none">
                   <path d="M7 12V9.5C7 8.1 8.1 7 9.5 7H12M24 7H26.5C27.9 7 29 8.1 29 9.5V12M29 24V26.5C29 27.9 27.9 29 26.5 29H24M12 29H9.5C8.1 29 7 27.9 7 26.5V24" stroke="#059669" stroke-width="1.8" stroke-linecap="round" />
@@ -319,7 +710,7 @@
             </div>
             <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11.5px]">
               <span id="kpiCheckInPctBadge" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold tabular-nums">0% ของผู้แจ้งร่วมงาน</span>
-              <span class="thai-safe text-slate-500">สแกนไว ~1.8 วิ/คน</span>
+              <span class="thai-safe text-slate-500">สแกนไว &lt; 2 วิ/คน</span>
             </div>
           </article>
 
@@ -333,7 +724,6 @@
                   <span id="kpiPrizeTargetUnit" class="text-sm font-medium text-slate-400">/ 251</span>
                 </p>
               </div>
-              <!-- ภาพวาดมินิมอล: กล่องของขวัญผูกโบว์ทอง -->
               <div class="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-center justify-center shrink-0">
                 <svg class="w-7 h-7" viewBox="0 0 36 36" fill="none">
                   <rect x="7" y="15" width="22" height="14" rx="3" fill="#FFFFFF" stroke="#D97706" stroke-width="1.8" />
@@ -345,7 +735,7 @@
             </div>
             <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11.5px]">
               <span id="kpiPrizePctBadge" class="px-2 py-0.5 rounded-full bg-amber-50 text-[#9A6B08] font-semibold tabular-nums">ครบ 100%</span>
-              <span class="thai-safe text-slate-500">โปร่งใส 1 คน 1 สิทธิ์</span>
+              <span class="thai-safe text-slate-500">สิทธิ์เท่าเทียมทุกคน</span>
             </div>
           </article>
 
@@ -359,7 +749,6 @@
                   <span class="text-sm font-medium text-slate-400">/ 5.0</span>
                 </p>
               </div>
-              <!-- ภาพวาดมินิมอล: บอลลูนรอยยิ้มดาวทอง -->
               <div class="w-12 h-12 rounded-2xl bg-amber-100/70 border border-amber-300/80 flex items-center justify-center shrink-0">
                 <svg class="w-7 h-7" viewBox="0 0 36 36" fill="none">
                   <circle cx="18" cy="18" r="11" fill="#FEF9C3" stroke="#CA8A04" stroke-width="1.8" />
@@ -377,19 +766,19 @@
 
         </div>
 
-        <!-- ปุ่มกดดูรายละเอียดเชิงลึกส่วนที่ 1 (ซ่อนตารางช่วงเวลาสแกนและยอดรายทีมไว้กดเปิด) -->
+        <!-- ลิ้นชักที่ 1: รายละเอียดช่วงเวลาสแกนเข้างาน & ยอดเข้างานรายทีม -->
         <div class="minimal-card px-5 py-3.5">
           <button
             type="button"
             id="btnDrawerOverview"
             onclick="toggleReportDrawer('drawerOverview', 'btnDrawerOverview')"
-            class="no-print w-full flex items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold text-slate-600 hover:text-[#E60012] transition"
+            class="w-full flex items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold text-slate-600 hover:text-[#E60012] transition"
           >
             <span class="thai-safe flex items-center gap-2">
               <span class="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 text-[11px]">1</span>
               <span>ดูรายละเอียดช่วงเวลาสแกนเข้างาน (Peak Flow) และสัดส่วนผู้ร่วมงานรายทีม</span>
             </span>
-            <span class="inline-flex items-center gap-1 text-slate-400">
+            <span class="inline-flex items-center gap-1 text-slate-400 shrink-0">
               <span class="drawer-label-txt text-[11.5px]">คลิกแสดงรายละเอียด</span>
               <svg class="drawer-chevron w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -400,7 +789,6 @@
           <div id="drawerOverview" class="drawer-grid">
             <div class="drawer-inner">
               <div class="pt-4 mt-3.5 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-5">
-                <!-- กราฟแท่งแนวนอนช่วงเวลาสแกนเข้างาน -->
                 <div class="lg:col-span-5 minimal-subcard p-4 space-y-3">
                   <div class="flex items-center justify-between gap-2">
                     <h3 class="thai-safe text-xs font-bold text-slate-800 uppercase tracking-wide">
@@ -413,7 +801,6 @@
                   <div id="checkInTimelineBars" class="space-y-2"></div>
                 </div>
 
-                <!-- ตารางยอดลงทะเบียนและเช็คอินแยกตามทีม -->
                 <div class="lg:col-span-7 minimal-subcard p-4 space-y-2.5 overflow-x-auto">
                   <h3 class="thai-safe text-xs font-bold text-slate-800 uppercase tracking-wide">
                     สรุปยอดลงทะเบียนและเข้าร่วมงานแยกตามสังกัดทีม
@@ -441,7 +828,6 @@
       <!-- SECTION 2: เสียงสะท้อนและความประทับใจจากเพื่อนพนักงาน (เด่นชัดทันที) -->
       <!-- ================================================================ -->
       <section class="minimal-card p-6 sm:p-7 space-y-6">
-        <!-- หัวข้อ Section 2 พร้อมภาพวาดมินิมอล -->
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-100">
           <div class="flex items-center gap-3.5">
             <div class="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
@@ -472,7 +858,6 @@
 
         <!-- 2.1 แถบสรุประดับความรู้สึก 5 ใบหน้าสีชุดเดียวกับแบบสอบถาม -->
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          <!-- กล่องคะแนนใหญ่ซ้าย -->
           <div class="lg:col-span-4 minimal-subcard p-5 flex flex-col items-center justify-center text-center">
             <div id="heroTopFaceSlot" class="w-14 h-14 mb-2"></div>
             <p class="tabular-nums text-4xl font-bold text-slate-900">
@@ -487,13 +872,11 @@
             </p>
           </div>
 
-          <!-- แถบใบหน้าสี 5 ระดับ 5 -> 1 -->
           <div id="emotionDistributionGrid" class="lg:col-span-8 minimal-subcard p-4 sm:p-5 flex flex-col justify-center space-y-2.5"></div>
         </div>
 
-        <!-- 2.2 เปรียบเทียบจุดเด่นที่ประทับใจ 2 กลุ่มคู่กันทันที (ไม่ต้องกดสลับแท็บ) -->
+        <!-- 2.2 เปรียบเทียบจุดเด่นที่ประทับใจ 2 กลุ่มคู่กันทันที -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- กลุ่มที่ 1: มาร่วมงานหน้างาน -->
           <div class="minimal-subcard p-5 space-y-3.5 border-emerald-200/70 bg-gradient-to-br from-emerald-50/35 to-white">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5">
@@ -514,7 +897,6 @@
             <div id="attendedTopTagsList" class="space-y-2"></div>
           </div>
 
-          <!-- กลุ่มที่ 2: ร่วมกิจกรรมผ่าน LINE (ไม่ได้มาร่วมหน้างาน) -->
           <div class="minimal-subcard p-5 space-y-3.5 border-sky-200/70 bg-gradient-to-br from-sky-50/35 to-white">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5">
@@ -537,7 +919,7 @@
           </div>
         </div>
 
-        <!-- 2.3 AI คัดสรรข้อความไฮไลท์ 3 มิติหลัก (ระบบดิจิทัล / พิธีกร / ภาพรวมการจัดงาน) -->
+        <!-- 2.3 AI คัดสรรข้อความไฮไลท์ 3 มิติหลัก (พร้อมระบบสำรองอัตโนมัติไม่ให้การ์ดแหว่ง) -->
         <div class="space-y-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -557,19 +939,19 @@
           <div id="featuredCommentsGrid" class="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch"></div>
         </div>
 
-        <!-- ปุ่มกดขยายดูข้อเสนอแนะเพื่อการพัฒนาและความคิดเห็นทั้งหมด -->
+        <!-- ลิ้นชักที่ 2: แผนยกระดับงานปีถัดไป (Voice-to-Action AAR) & ข้อความทั้งหมด -->
         <div class="pt-3 border-t border-slate-100">
           <button
             type="button"
             id="btnDrawerFeedback"
             onclick="toggleReportDrawer('drawerFeedback', 'btnDrawerFeedback')"
-            class="no-print w-full flex items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold text-slate-600 hover:text-[#E60012] transition"
+            class="w-full flex items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold text-slate-600 hover:text-[#E60012] transition"
           >
             <span class="thai-safe flex items-center gap-2">
               <span class="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 text-[11px]">2</span>
-              <span id="drawerFeedbackBtnTitle">ดูประเด็นข้อเสนอแนะเพื่อพัฒนางานครั้งถัดไป และรายการข้อความทั้งหมด</span>
+              <span id="drawerFeedbackBtnTitle">ดูแนวทางต่อยอดพัฒนางานครั้งถัดไป (AAR) และรายการข้อความทั้งหมด</span>
             </span>
-            <span class="inline-flex items-center gap-1 text-slate-400">
+            <span class="inline-flex items-center gap-1 text-slate-400 shrink-0">
               <span class="drawer-label-txt text-[11.5px]">คลิกแสดงรายละเอียด</span>
               <svg class="drawer-chevron w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -580,12 +962,15 @@
           <div id="drawerFeedback" class="drawer-grid">
             <div class="drawer-inner">
               <div class="pt-4 mt-3.5 border-t border-slate-100 space-y-4">
-                <!-- ประเด็นข้อเสนอแนะสำหรับพัฒนาต่อยอด -->
-                <div class="minimal-subcard p-4 space-y-2.5">
-                  <h4 class="thai-safe text-xs font-bold text-slate-800">
-                    ประเด็นข้อเสนอแนะสำหรับนำไปต่อยอดพัฒนางานครั้งต่อไป
-                  </h4>
-                  <div id="improveTagsWrap" class="flex flex-wrap gap-2"></div>
+                <!-- ตาราง Voice-to-Action สำหรับคณะทำงาน -->
+                <div class="minimal-subcard p-4 space-y-3 bg-white">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h4 class="thai-safe text-xs font-bold text-slate-900">
+                      สรุปบทเรียนและแนวทางยกระดับการจัดงานครั้งถัดไป (Voice-to-Action AAR)
+                    </h4>
+                    <span class="text-[10.5px] font-semibold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">สำหรับคณะทำงาน</span>
+                  </div>
+                  <div id="improveAarContainer" class="space-y-2"></div>
                 </div>
 
                 <!-- รายการความคิดเห็นทั้งหมดพร้อมตัวกรอง -->
@@ -594,7 +979,7 @@
                     <h4 class="thai-safe text-xs font-bold text-slate-800">
                       รายการข้อความและความคิดเห็นทั้งหมด (<span id="allCommentsCountLabel">0</span> รายการ)
                     </h4>
-                    <div class="no-print flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
                       <button type="button" onclick="setCommentFilter('ALL')" id="cmtFilter_ALL" class="px-2.5 py-1 rounded-full font-semibold bg-slate-900 text-white">ทั้งหมด</button>
                       <button type="button" onclick="setCommentFilter('POS')" id="cmtFilter_POS" class="px-2.5 py-1 rounded-full font-medium bg-white border border-slate-200 text-slate-600">ระดับ 4–5</button>
                       <button type="button" onclick="setCommentFilter('IMP')" id="cmtFilter_IMP" class="px-2.5 py-1 rounded-full font-medium bg-white border border-slate-200 text-slate-600">ข้อเสนอแนะ 1–3</button>
@@ -609,12 +994,11 @@
       </section>
 
       <!-- ================================================================ -->
-      <!-- SECTION 3: สรุปผลรางวัลแต่ละทีม + ลิงก์ดูรายชื่อผู้ได้รับรางวัลทั้งหมด  -->
+      <!-- SECTION 3: สรุปผลรางวัลแต่ละทีม (สิทธิ์ลุ้นเท่าเทียมทุกผู้ลงทะเบียน)   -->
       <!-- ================================================================ -->
       <section class="minimal-card p-6 sm:p-7 space-y-5">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 pb-4 border-b border-slate-100">
           <div class="flex items-center gap-3.5">
-            <!-- ภาพวาดมินิมอล: ถ้วยรางวัลทองคำ -->
             <div class="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">
               <svg class="w-7 h-7" viewBox="0 0 36 36" fill="none">
                 <path d="M12 10H24V17C24 20.3 21.3 23 18 23C14.7 23 12 20.3 12 17V10Z" fill="#FEF3C7" stroke="#D97706" stroke-width="1.8" />
@@ -627,12 +1011,11 @@
                 สรุปการกระจายของรางวัล Lucky Draw แยกตามสังกัดทีม
               </h2>
               <p class="thai-safe text-xs text-slate-500 mt-0.5">
-                สุ่มคัดเลือกด้วยอัลกอริทึมโปร่งใส จำกัดสิทธิ์ 1 ท่านต่อ 1 รางวัล เพื่อให้กระจายความสุขครอบคลุมทุกทีมงาน
+                ผู้ลงทะเบียนผ่านระบบทุกท่านมีสิทธิ์ลุ้นรางวัลเท่าเทียมกัน 100% (จำกัด 1 ท่านต่อ 1 รางวัล เพื่อกระจายความสุขครบทุกทีม)
               </p>
             </div>
           </div>
 
-          <!-- ปุ่มลิงก์เปิดหน้าทำเนียบผู้โชคดี winners.html -->
           <a
             id="linkHallOfWinners"
             href="winners.html"
@@ -647,22 +1030,51 @@
           </a>
         </div>
 
-        <!-- แถบอันดับจำนวนรางวัลของแต่ละทีม (แสดงทันที อ่านง่าย) -->
+        <!-- แถบสรุปความเท่าเทียมของสิทธิ์ผู้ลงทะเบียน + สวิตช์เรียงลำดับการ์ดรายทีม -->
+        <div class="rounded-2xl bg-amber-50/55 border border-amber-200/80 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 text-xs">
+            <span class="w-7 h-7 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold shrink-0">★</span>
+            <p id="equalRightsBannerText" class="thai-safe text-slate-700 tabular-nums">
+              ผู้มีสิทธิ์ลุ้นรางวัลรวม <strong>0 ท่าน</strong> (ผู้ลงทะเบียนทั้งหมด) • อัตราได้รับรางวัลเฉลี่ยทั้งงาน <strong>0%</strong>
+            </p>
+          </div>
+
+          <div class="inline-flex rounded-xl bg-white p-0.5 border border-amber-200/90 text-[11px] shrink-0">
+            <button
+              type="button"
+              id="btnTeamCardSort_COUNT"
+              onclick="setTeamPrizeCardSort('COUNT')"
+              class="thai-safe px-2.5 py-1 rounded-lg font-semibold bg-slate-900 text-white transition"
+            >
+              เรียงตามจำนวนรางวัล
+            </button>
+            <button
+              type="button"
+              id="btnTeamCardSort_RATE"
+              onclick="setTeamPrizeCardSort('RATE')"
+              class="thai-safe px-2.5 py-1 rounded-lg font-medium text-slate-600 hover:text-slate-900 transition"
+            >
+              เรียงตาม % ผู้ลงทะเบียน
+            </button>
+          </div>
+        </div>
+
+        <!-- แถบอันดับจำนวนรางวัลของแต่ละทีม -->
         <div id="teamPrizesRankingList" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
 
-        <!-- ปุ่มกดขยายดูตารางแจกแจงหมวดหมู่ของรางวัลรายทีม -->
+        <!-- ลิ้นชักที่ 3: ตารางแจกแจงหมวดหมู่ของรางวัลรายทีม (คลิกหัวตารางเรียงลำดับได้) -->
         <div class="pt-3 border-t border-slate-100">
           <button
             type="button"
             id="btnDrawerPrizes"
             onclick="toggleReportDrawer('drawerPrizes', 'btnDrawerPrizes')"
-            class="no-print w-full flex items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold text-slate-600 hover:text-[#E60012] transition"
+            class="w-full flex items-center justify-between gap-2 text-xs sm:text-[13px] font-semibold text-slate-600 hover:text-[#E60012] transition"
           >
             <span class="thai-safe flex items-center gap-2">
               <span class="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-slate-500 text-[11px]">3</span>
               <span>ดูตารางแจกแจงหมวดรางวัลรายทีม และสถานะการส่งมอบของรางวัลแต่ละหมวด</span>
             </span>
-            <span class="inline-flex items-center gap-1 text-slate-400">
+            <span class="inline-flex items-center gap-1 text-slate-400 shrink-0">
               <span class="drawer-label-txt text-[11.5px]">คลิกแสดงรายละเอียด</span>
               <svg class="drawer-chevron w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -673,10 +1085,8 @@
           <div id="drawerPrizes" class="drawer-grid">
             <div class="drawer-inner">
               <div class="pt-4 mt-3.5 border-t border-slate-100 space-y-4">
-                <!-- สรุปยอดของรางวัลตามหมวด (PrizeGroup) -->
                 <div id="prizeCategoryCards" class="grid grid-cols-2 sm:grid-cols-4 gap-3"></div>
 
-                <!-- ตาราง Cross-tab ทีม x หมวดรางวัล (คลิกหัวคอลัมน์เพื่อเรียงลำดับได้ทันที) -->
                 <div class="minimal-subcard p-4 sm:p-5 bg-white space-y-3.5">
                   <div class="flex flex-wrap items-center justify-between gap-2.5">
                     <div>
@@ -694,7 +1104,7 @@
                           type="button"
                           id="btnResetMatrixSort"
                           onclick="resetTeamMatrixSort()"
-                          class="hidden no-print text-[11px] font-semibold text-[#E60012] hover:underline"
+                          class="hidden text-[11px] font-semibold text-[#E60012] hover:underline"
                         >
                           ↺ รีเซ็ตลำดับ
                         </button>
@@ -704,8 +1114,7 @@
                       </p>
                     </div>
 
-                    <!-- ปุ่มสลับมุมมอง ตาราง / การ์ดรายทีม สำหรับจอมือถือ -->
-                    <div class="no-print inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200/80 text-[11px]">
+                    <div class="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200/80 text-[11px]">
                       <button
                         type="button"
                         id="btnMatrixView_TABLE"
@@ -725,7 +1134,6 @@
                     </div>
                   </div>
 
-                  <!-- มุมมองที่ 1: ตารางป้ายสีแคปซูล + คลิกหัวคอลัมน์เรียงลำดับ + ล็อกชื่อทีมฝั่งซ้าย -->
                   <div id="teamPrizeTableWrap" class="rounded-2xl border border-slate-200/85 overflow-x-auto">
                     <table class="w-full border-collapse text-xs">
                       <thead id="teamPrizeMatrixThead"></thead>
@@ -734,7 +1142,6 @@
                     </table>
                   </div>
 
-                  <!-- มุมมองที่ 2: การ์ดสรุปหมวดรางวัลแยกตามทีม (ซิงก์ลำดับการเรียงเดียวกัน) -->
                   <div id="teamPrizeCardsWrap" class="hidden grid-cols-1 sm:grid-cols-2 gap-3 tabular-nums"></div>
                 </div>
               </div>
@@ -744,97 +1151,88 @@
       </section>
 
       <!-- ================================================================ -->
-      <!-- SECTION 4: คุณค่าด้านนวัตกรรมดิจิทัลที่พัฒนาขึ้นเองภายในองค์กร       -->
+      <!-- SECTION 4: นวัตกรรมดิจิทัลพัฒนาเอง 100% (มินิมอล กระชับ เข้าใจง่าย)   -->
       <!-- ================================================================ -->
-      <section class="minimal-card p-6 sm:p-7 bg-gradient-to-br from-white via-[#FCFBF9] to-rose-50/35 border-slate-200/90 space-y-5">
+      <section class="minimal-card p-6 sm:p-7 bg-gradient-to-br from-white via-[#FCFBF9] to-rose-50/30 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div class="flex items-center gap-3.5">
-            <div class="w-12 h-12 rounded-2xl bg-slate-900 text-amber-300 flex items-center justify-center shrink-0">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+            <div class="w-11 h-11 rounded-2xl bg-slate-900 text-amber-300 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
             </div>
             <div>
               <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#E60012]">IN-HOUSE DIGITAL INNOVATION</span>
-              <h2 class="thai-safe text-lg sm:text-xl font-bold text-slate-900">
-                คุณค่าด้านนวัตกรรมดิจิทัลที่พัฒนาขึ้นเองภายในองค์กร 100%
+              <h2 class="thai-safe text-base sm:text-lg font-bold text-slate-900">
+                นวัตกรรมดิจิทัลพัฒนาเองภายในองค์กร 100%
               </h2>
             </div>
           </div>
-          <span class="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold self-start sm:self-center">
-            Zero External Vendor Cost
+
+          <span class="thai-safe px-3.5 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold self-start sm:self-center tabular-nums">
+            ประหยัดงบองค์กร ~<span id="sec4BudgetSavedNum">85,000</span> บาท
           </span>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <!-- Pillar 1 -->
-          <div class="bg-white/90 border border-slate-200/75 rounded-2xl p-4 space-y-2">
-            <div class="w-9 h-9 rounded-xl bg-rose-50 text-[#E60012] flex items-center justify-center">
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          <div class="bg-white/95 border border-slate-200/75 rounded-2xl p-4 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-rose-50 text-[#E60012] flex items-center justify-center shrink-0">
               <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
                 <rect x="5" y="2" width="14" height="20" rx="3" />
                 <path stroke-linecap="round" d="M9 7h6M9 11h6M9 15h4" />
               </svg>
             </div>
-            <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">100% Paperless Smart Pass</h3>
-            <p class="thai-safe text-[11.5px] text-slate-500">
-              ลงทะเบียน รับบัตร QR เข้างาน กำหนดการสด และการ์ดแจ้งผลรางวัลผ่าน LINE OA ครบวงจรโดยไม่ต้องพิมพ์บัตรกระดาษ
-            </p>
+            <div>
+              <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">Paperless Smart Pass 100%</h3>
+              <p class="thai-safe text-[11.5px] text-slate-500 mt-0.5">
+                รับบัตร QR กำหนดการ และแจ้งผลรางวัลผ่าน LINE OA ลดค่าพิมพ์บัตรกระดาษเป็นศูนย์
+              </p>
+            </div>
           </div>
 
-          <!-- Pillar 2 -->
-          <div class="bg-white/90 border border-slate-200/75 rounded-2xl p-4 space-y-2">
-            <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+          <div class="bg-white/95 border border-slate-200/75 rounded-2xl p-4 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
               <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
                 <circle cx="12" cy="12" r="9" />
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 7v5l3 2" />
               </svg>
             </div>
-            <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">Fast Check-in ต่ำกว่า 2 วินาที</h3>
-            <p class="thai-safe text-[11.5px] text-slate-500">
-              สแกนต่อเนื่องหลายจุดพร้อมกันด้วยมือถือสตาฟบน 4G/5G พร้อมโหมดลงทะเบียนหน้างานและ Help Desk ไร้คอขวดหน้างาน
-            </p>
-          </div>
-
-          <!-- Pillar 3 -->
-          <div class="bg-white/90 border border-slate-200/75 rounded-2xl p-4 space-y-2">
-            <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l2.6 5.3 5.9.8-4.3 4.2 1 5.9L12 16.4 6.8 19.2l1-5.9-4.3-4.2 5.9-.8L12 3z" />
-              </svg>
+            <div>
+              <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">สแกนไว &amp; เชื่อมเวทีแบบสด</h3>
+              <p class="thai-safe text-[11.5px] text-slate-500 mt-0.5">
+                สแกนเข้างานต่ำกว่า 2 วินาที/ท่าน พร้อมจอต้อนรับและสุ่มรางวัลโปร่งใสแบบ Real-time
+              </p>
             </div>
-            <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">Real-time Stage &amp; Transparency</h3>
-            <p class="thai-safe text-[11.5px] text-slate-500">
-              จอต้อนรับอัตโนมัติและเวทีสุ่มรางวัลที่ซิงก์ข้อมูลสด ตัดสิทธิ์ซ้ำแม่นยำ และส่งการ์ดแสดงความยินดีเข้า LINE ทันที
-            </p>
           </div>
 
-          <!-- Pillar 4 -->
-          <div class="bg-white/90 border border-slate-200/75 rounded-2xl p-4 space-y-2">
-            <div class="w-9 h-9 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center">
+          <div class="bg-white/95 border border-slate-200/75 rounded-2xl p-4 flex items-start gap-3">
+            <div class="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
               <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 12h16M4 17h10" />
               </svg>
             </div>
-            <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">ประหยัดงบ &amp; ต่อยอดซ้ำได้ทันที</h3>
-            <p class="thai-safe text-[11.5px] text-slate-500">
-              พัฒนาด้วยทรัพยากรภายในองค์กร ลดค่าเช่าระบบอีเวนต์ภายนอก และพร้อมนำต้นแบบไปใช้กับกิจกรรมถัดไปของสายงานได้ทันที
-            </p>
+            <div>
+              <h3 class="thai-safe text-xs sm:text-sm font-bold text-slate-900">ไม่ต้องจ้าง Vendor &amp; ใช้ซ้ำได้ทันที</h3>
+              <p class="thai-safe text-[11.5px] text-slate-500 mt-0.5">
+                ลดค่าเช่าระบบอีเวนต์ภายนอก และนำแพลตฟอร์มไปใช้จัดงานถัดไปของสายงานได้ทันที
+              </p>
+            </div>
           </div>
         </div>
 
-        <!-- ลิ้นชักเปิดดูข้อมูลเชิงเทคนิคและสถิติการส่งข้อความอัตโนมัติ -->
+        <!-- ลิ้นชักที่ 4: รายละเอียดระบบ 6 โมดูล -->
         <div class="pt-2 border-t border-slate-200/70">
           <button
             type="button"
             id="btnDrawerTech"
             onclick="toggleReportDrawer('drawerTech', 'btnDrawerTech')"
-            class="no-print w-full flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 hover:text-[#E60012] transition"
+            class="w-full flex items-center justify-between gap-2 text-xs font-semibold text-slate-500 hover:text-[#E60012] transition"
           >
             <span class="thai-safe flex items-center gap-2">
               <span class="w-6 h-6 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-500 text-[11px]">4</span>
               <span>ดูสรุปองค์ประกอบระบบดิจิทัลทั้ง 6 โมดูลและสถิติการแจ้งเตือนผ่าน LINE OA</span>
             </span>
-            <span class="inline-flex items-center gap-1 text-slate-400">
+            <span class="inline-flex items-center gap-1 text-slate-400 shrink-0">
               <span class="drawer-label-txt text-[11.5px]">คลิกแสดงรายละเอียด</span>
               <svg class="drawer-chevron w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
@@ -863,6 +1261,56 @@
         </div>
       </section>
 
+      <!-- ================================================================ -->
+      <!-- SECTION 5: ขอขอบคุณผู้บริหารและคณะทำงานทุกภาคส่วน (แสดงบนหน้าหลัก) -->
+      <!-- ================================================================ -->
+      <section class="minimal-card p-6 sm:p-7 bg-gradient-to-br from-amber-50/40 via-white to-rose-50/30 border-amber-200/75 space-y-4">
+        <div class="flex items-center gap-3.5">
+          <div class="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+            <svg class="w-7 h-7" viewBox="0 0 36 36" fill="none">
+              <path d="M18 29C18 29 7.5 22.4 7.5 14.3C7.5 11.1 10 8.5 13.2 8.5C15.2 8.5 17 9.5 18 11.1C19 9.5 20.8 8.5 22.8 8.5C26 8.5 28.5 11.1 28.5 14.3C28.5 22.4 18 29 18 29Z" fill="#FFE4E6" stroke="#E11D48" stroke-width="1.8" stroke-linejoin="round" />
+              <path d="M18 5L19 7.5L21.5 8.5L19 9.5L18 12L17 9.5L14.5 8.5L17 7.5L18 5Z" fill="#F59E0B" />
+            </svg>
+          </div>
+          <div>
+            <span class="text-[10.5px] font-bold uppercase tracking-wider text-[#9A6B08]">APPRECIATION &amp; TEAMWORK</span>
+            <h2 class="thai-safe text-base sm:text-lg font-bold text-slate-900">
+              ขอขอบคุณผู้บริหารและคณะทำงานเบื้องหลังความสำเร็จทุกภาคส่วน
+            </h2>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-1">
+            <p class="thai-safe font-bold text-slate-900">คณะผู้บริหารและผู้สนับสนุนรางวัล</p>
+            <p class="thai-safe text-[11.5px] text-slate-500">
+              สนับสนุนงบประมาณและของรางวัลพิเศษรวม 251 รางวัล สร้างขวัญกำลังใจให้พนักงานทุกทีม
+            </p>
+          </div>
+
+          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-1">
+            <p class="thai-safe font-bold text-slate-900">ทีมอำนวยการจัดงาน เวที และพิธีกร</p>
+            <p class="thai-safe text-[11.5px] text-slate-500">
+              ดูแลสถานที่ อาหาร ดนตรี และสร้างรอยยิ้มความสนุกสนานตลอดทั้งค่ำคืนอย่างอบอุ่น
+            </p>
+          </div>
+
+          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-1">
+            <p class="thai-safe font-bold text-slate-900">ทีมจุดลงทะเบียน สแกน QR และของรางวัล</p>
+            <p class="thai-safe text-[11.5px] text-slate-500">
+              ต้อนรับหน้างานอย่างคล่องตัว ตรวจสอบสิทธิ์แม่นยำ และส่งมอบของรางวัลครบถ้วนทุกรายการ
+            </p>
+          </div>
+
+          <div class="rounded-2xl bg-white border border-slate-200/80 p-3.5 space-y-1">
+            <p class="thai-safe font-bold text-slate-900">ทีมพัฒนาระบบดิจิทัล &amp; สื่อสารภายใน</p>
+            <p class="thai-safe text-[11.5px] text-slate-500">
+              Channel Academy &amp; Communication ออกแบบและดูแลระบบ Smart Event &amp; LINE OA ครบวงจร
+            </p>
+          </div>
+        </div>
+      </section>
+
     </main>
 
     <!-- FOOTER -->
@@ -879,7 +1327,7 @@
   <!-- ==================================================================== -->
   <!-- MODAL สร้างและคัดลอกการ์ดอีเมลส่งผู้บริหาร (เปิดจากโหมด ?email=1)         -->
   <!-- ==================================================================== -->
-  <div id="emailBuilderModal" class="hidden no-print fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm p-4 flex items-center justify-center overflow-y-auto">
+  <div id="emailBuilderModal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm p-4 flex items-center justify-center overflow-y-auto">
     <div class="bg-white rounded-3xl max-w-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 my-auto">
       <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
         <div>
@@ -894,12 +1342,11 @@
       <div class="space-y-1.5 text-xs">
         <p class="text-slate-500">หัวข้ออีเมล (Subject) แนะนำ:</p>
         <div class="flex items-center gap-2">
-          <input id="emailSubjectInput" type="text" readonly value="[Executive Summary] สรุปภาพรวมและความประทับใจการจัดงาน Operations New Year Party 2027" class="thai-safe flex-1 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800" />
+          <input id="emailSubjectInput" type="text" readonly value="[Executive Summary] สรุปภาพรวมและความสำเร็จการจัดงาน Operations New Year Party 2027" class="thai-safe flex-1 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800" />
           <button type="button" onclick="copyEmailSubject()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold shrink-0">คัดลอกหัวข้อ</button>
         </div>
       </div>
 
-      <!-- พรีวิวการ์ดอีเมลจริง -->
       <div class="rounded-2xl bg-slate-100 p-3.5 max-h-[52vh] overflow-y-auto border border-slate-200">
         <div id="emailCardPreviewMount"></div>
       </div>
@@ -922,13 +1369,25 @@
   <script>
     /**
      * ========================================================================
-     * CONFIG: เชื่อมต่อ Google Apps Script ตัวเดียวกับทั้งระบบ
+     * CONFIG: ตั้งค่าระบบเชื่อมต่อข้อมูลจริงและค่าพารามิเตอร์หลัก
      * ========================================================================
      */
     const CONFIG = {
       GAS_WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbzL9SNCIhSiDC2hgaQ8xSiVqbT9GpEFErE2UAJX5CM1tleziGBfLT2eGdASj7pD_eg/exec',
       WINNERS_PAGE_URL: 'https://linedeveloper.github.io/Operation-New-Year-Party-2026/winners.html',
       REPORT_PAGE_URL: 'https://linedeveloper.github.io/Operation-New-Year-Party-2026/report.html',
+
+      // ประมาณการงบประมาณที่ประหยัดได้จากการพัฒนาระบบเองและ Paperless 100% (บาท)
+      ESTIMATED_BUDGET_SAVED: 85000,
+
+      // หากมีลิงก์อัลบั้มภาพงาน (Google Drive / Photos) นำมาใส่ในเครื่องหมายคำพูด ปุ่มภาพงานจะแสดงอัตโนมัติ
+      PHOTO_ALBUM_URL: '',
+
+      // ตั้งเป็น true หากต้องการบังคับถามรหัส PIN (2026) เมื่อคนนอกเข้าลิงก์โดยไม่ผ่านปุ่มในอีเมล
+      REQUIRE_ACCESS_LOCK: false,
+      ACCESS_TOKEN_VALUE: 'ny27exec',
+      STAFF_PIN: '2026',
+
       AUTO_REFRESH_MS: 60000,
       FETCH_TIMEOUT_MS: 18000
     };
@@ -953,7 +1412,11 @@
     const reportState = {
       data: null,
       isFetching: false,
+      budgetSaved: CONFIG.ESTIMATED_BUDGET_SAVED,
+      hasShownInitialPopup: false,
+      isEmailBuilderMode: false,
       commentFilter: 'ALL',
+      teamCardSortMode: 'COUNT',
       matrixSortKey: '__TOTAL__',
       matrixSortDir: 'DESC',
       matrixViewMode: 'TABLE',
@@ -961,26 +1424,163 @@
       latestMatrixPrizeGroups: []
     };
 
+    function setElText(id, text) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
-      document.getElementById('linkHallOfWinners').href = CONFIG.WINNERS_PAGE_URL;
-      document.getElementById('heroTopFaceSlot').innerHTML = getEmotionFaceSvg(5, 'w-14 h-14 mx-auto');
+      const linkWinners = document.getElementById('linkHallOfWinners');
+      if (linkWinners) linkWinners.href = CONFIG.WINNERS_PAGE_URL;
+
+      const albumBtn = document.getElementById('btnPhotoAlbum');
+      if (albumBtn && CONFIG.PHOTO_ALBUM_URL && CONFIG.PHOTO_ALBUM_URL.trim() !== '') {
+        albumBtn.href = CONFIG.PHOTO_ALBUM_URL.trim();
+        albumBtn.classList.remove('hidden');
+        albumBtn.classList.add('inline-flex');
+      }
+
+      const heroFace = document.getElementById('heroTopFaceSlot');
+      if (heroFace) heroFace.innerHTML = getEmotionFaceSvg(5, 'w-14 h-14 mx-auto');
+
+      // อ่านค่า Budget ที่อาจบันทึกไว้ตอนปรับแต่งในโหมด ?email=1
+      try {
+        const savedBudget = localStorage.getItem('ny27_exec_budget_saved');
+        if (savedBudget && !isNaN(Number(savedBudget))) {
+          reportState.budgetSaved = Number(savedBudget);
+        }
+      } catch (_) {}
+
+      const budgetInp = document.getElementById('adminBudgetInput');
+      if (budgetInp) budgetInp.value = reportState.budgetSaved;
+      syncBudgetSavedUI();
 
       const params = new URLSearchParams(window.location.search);
       if (params.get('email') === '1') {
+        reportState.isEmailBuilderMode = true;
         document.getElementById('emailBuilderTopBar').classList.remove('hidden');
       }
 
-      fetchExecutiveReport(false);
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closeWelcomePopup();
+          closeEmailModal();
+        }
+      });
 
+      setupStickyOverviewObserver();
+
+      if (checkAccessPermission(params)) {
+        startReportFetching();
+      }
+    });
+
+    /**
+     * ตรวจสอบสิทธิ์เข้าชม (ผ่านทันทีหาก REQUIRE_ACCESS_LOCK = false หรือคลิกมาจากลิงก์อีเมลที่มี token)
+     */
+    function checkAccessPermission(params) {
+      if (!CONFIG.REQUIRE_ACCESS_LOCK || reportState.isEmailBuilderMode) {
+        return true;
+      }
+      if (params.get('access') === CONFIG.ACCESS_TOKEN_VALUE) {
+        try { sessionStorage.setItem('ny27_exec_unlocked', '1'); } catch (_) {}
+        return true;
+      }
+      try {
+        if (sessionStorage.getItem('ny27_exec_unlocked') === '1') return true;
+      } catch (_) {}
+
+      document.getElementById('pinLockOverlay').classList.remove('hidden');
+      return false;
+    }
+
+    function verifyAccessPin() {
+      const val = String(document.getElementById('pinUnlockInput').value || '').trim();
+      if (val === String(CONFIG.STAFF_PIN).trim()) {
+        try { sessionStorage.setItem('ny27_exec_unlocked', '1'); } catch (_) {}
+        document.getElementById('pinLockOverlay').classList.add('hidden');
+        startReportFetching();
+      } else {
+        document.getElementById('pinErrorMsg').classList.remove('hidden');
+      }
+    }
+
+    function startReportFetching() {
+      fetchExecutiveReport(false);
       setInterval(() => {
         if (!document.hidden) {
           fetchExecutiveReport(false);
         }
       }, CONFIG.AUTO_REFRESH_MS);
-    });
+    }
 
     /**
-     * ไอคอนหน้าอารมณ์สีทั้ง 5 ระดับ (ตรงกับแบบสอบถาม 100%)
+     * ควบคุมการตรึงแถบหัวข้อ + 4 กล่อง KPI ด้านบนเมื่อเลื่อนผ่านส่วนบนสุดของหน้าเว็บ
+     */
+    function setupStickyOverviewObserver() {
+      const dock = document.getElementById('stickyOverviewDock');
+      const anchor = document.getElementById('kpiCardsAnchor');
+      if (!dock || !anchor) return;
+
+      const updateDockOffset = () => {
+        const adminBar = document.getElementById('emailBuilderTopBar');
+        const offsetPx = adminBar && !adminBar.classList.contains('hidden') ? adminBar.offsetHeight : 0;
+        dock.style.top = offsetPx + 'px';
+      };
+
+      window.addEventListener('resize', updateDockOffset);
+      updateDockOffset();
+
+      if ('IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              updateDockOffset();
+              const shouldPin = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+              dock.classList.toggle('is-pinned', shouldPin);
+            });
+          },
+          { threshold: 0.08 }
+        );
+        observer.observe(anchor);
+      } else {
+        window.addEventListener('scroll', () => {
+          updateDockOffset();
+          dock.classList.toggle('is-pinned', window.scrollY > 360);
+        });
+      }
+    }
+
+    /**
+     * เปิด-ปิดป๊อปอัปต้อนรับผู้บริหาร
+     */
+    function openWelcomePopup() {
+      const backdrop = document.getElementById('execWelcomeBackdrop');
+      if (backdrop) backdrop.classList.add('is-open');
+    }
+
+    function closeWelcomePopup() {
+      const backdrop = document.getElementById('execWelcomeBackdrop');
+      if (backdrop) backdrop.classList.remove('is-open');
+    }
+
+    function handleBudgetInputChange(val) {
+      const num = Math.max(0, Number(val || 0));
+      reportState.budgetSaved = num;
+      try {
+        localStorage.setItem('ny27_exec_budget_saved', String(num));
+      } catch (_) {}
+      syncBudgetSavedUI();
+    }
+
+    function syncBudgetSavedUI() {
+      const formatted = Number(reportState.budgetSaved || 0).toLocaleString();
+      setElText('popBudgetSavedNum', formatted);
+      setElText('sec4BudgetSavedNum', formatted);
+    }
+
+    /**
+     * ไอคอนหน้าอารมณ์สีทั้ง 5 ระดับ
      */
     function getEmotionFaceSvg(level, sizeClass) {
       const cls = sizeClass || 'w-8 h-8';
@@ -1040,16 +1640,68 @@
     }
 
     /**
-     * ระบบสำรองคัดสรรข้อความ 3 มิติฝั่งหน้าเว็บอัตโนมัติ (กรณีหลังบ้านส่งเฉพาะ allComments)
+     * ระบบคัดเลือกข้อความประทับใจ 3 มิติ พร้อมระบบสำรองไม่ให้การ์ดว่างแหว่ง
      */
-    function buildClientCuratedFallback(commentsList) {
-      const positives = (Array.isArray(commentsList) ? commentsList : []).filter(
+    function resolveThreeHighlightPillars(fb) {
+      const allComments = Array.isArray(fb.allComments) ? fb.allComments : [];
+      const positives = allComments.filter(
         (c) => Number(c.score || 0) >= 4 && String(c.comment || '').trim().length >= 4
       );
-      if (positives.length === 0) {
-        return { mode: 'SMART_NLP', system: null, mc: null, overall: null };
+
+      const backendCurated = fb.curatedHighlights || null;
+      let sysItem = backendCurated ? backendCurated.system : null;
+      let mcItem = backendCurated ? backendCurated.mc : null;
+      let ovItem = backendCurated ? backendCurated.overall : null;
+      const mode = backendCurated && backendCurated.mode ? backendCurated.mode : 'SMART_NLP';
+
+      // หากหลังบ้านไม่ได้ส่ง curatedHighlights มา ให้คำนวณด้วย NLP ฝั่งหน้าเว็บ
+      if (!backendCurated && positives.length > 0) {
+        const nlp = buildClientCuratedFallback(positives);
+        sysItem = nlp.system;
+        mcItem = nlp.mc;
+        ovItem = nlp.overall;
       }
 
+      // ระบบสำรองอัตโนมัติ: หากการ์ดใบใดยังว่างแต่มีคอมเมนต์บวกเหลืออยู่ ให้ดึงคอมเมนต์ดีเด่นถัดไปมาเติมพร้อมปรับป้ายชื่อให้เหมาะสม
+      const usedComments = new Set(
+        [sysItem, mcItem, ovItem].filter(Boolean).map((x) => String(x.comment || '').trim())
+      );
+
+      const pickUnusedBest = () => {
+        const sorted = positives
+          .filter((c) => !usedComments.has(String(c.comment || '').trim()))
+          .sort((a, b) => {
+            if (b.score !== a.score) return b.score - a.score;
+            return String(b.comment || '').length - String(a.comment || '').length;
+          });
+        if (sorted.length > 0) {
+          usedComments.add(String(sorted[0].comment || '').trim());
+          return sorted[0];
+        }
+        return null;
+      };
+
+      let mcIsFallback = false;
+      if (!mcItem) {
+        const backup = pickUnusedBest();
+        if (backup) {
+          mcItem = backup;
+          mcIsFallback = true;
+        }
+      }
+      if (!sysItem) sysItem = pickUnusedBest();
+      if (!ovItem) ovItem = pickUnusedBest();
+
+      return {
+        mode,
+        system: sysItem,
+        mc: mcItem,
+        mcIsFallback,
+        overall: ovItem
+      };
+    }
+
+    function buildClientCuratedFallback(positives) {
       const detailMarkers = [
         'เพราะ', 'ทำให้', 'ชอบตรง', 'ชอบที่', 'ประทับใจ', 'สะดวก', 'รวดเร็ว',
         'ลื่นไหล', 'ชัดเจน', 'ง่ายมาก', 'ไม่ต้องรอ', 'มืออาชีพ', 'เป็นกันเอง',
@@ -1057,69 +1709,32 @@
       ];
       const mcPrimary = ['พิธีกร', 'เอ็มซี', 'ผู้ดำเนินรายการ', 'โฆษก'];
       const mcSecondary = ['ดำเนินรายการ', 'เอนเตอร์เทน', 'entertain', 'ขานชื่อ', 'ปล่อยมุก', 'รับส่งมุก', 'สร้างสีสัน', 'พากย์', 'จังหวะบนเวที'];
-
-      const sysPrimary = [
-        'ระบบ', 'ลงทะเบียน', 'สแกน', 'คิวอาร์', 'เช็คอิน', 'เช็กอิน', 'หน้าเว็บ',
-        'ดิจิทัล', 'การ์ด', 'บัตรเข้างาน', 'ตรวจรางวัล', 'เช็กรางวัล', 'เช็คผล', 'สุ่มรางวัล'
-      ];
-      const sysSecondary = [
-        'ไลน์', 'ลื่น', 'ไวมาก', 'รวดเร็ว', 'สะดวก', 'ทันสมัย', 'ไม่ต้องต่อคิว',
-        'คิวไม่ยาว', 'แจ้งเตือน', 'เรียลไทม์', 'หน้าจอ', 'ใช้งานง่าย'
-      ];
-
-      const ovPrimary = [
-        'ภาพรวม', 'การจัดงาน', 'จัดงาน', 'งานปีใหม่', 'บรรยากาศ', 'อาหาร',
-        'ดนตรี', 'วงดนตรี', 'นักร้อง', 'คอนเสิร์ต', 'สถานที่', 'โรงแรม',
-        'ปาร์ตี้', 'อบอุ่น', 'ของรางวัล', 'แจกรางวัล', 'ทีมงาน', 'ปีหน้า'
-      ];
-      const ovSecondary = [
-        'สนุก', 'ประทับใจ', 'มีความสุข', 'รอยยิ้ม', 'เต็มที่', 'สุดยอด', 'ยอดเยี่ยม', 'ขอบคุณ'
-      ];
+      const sysPrimary = ['ระบบ', 'ลงทะเบียน', 'สแกน', 'คิวอาร์', 'เช็คอิน', 'เช็กอิน', 'หน้าเว็บ', 'ดิจิทัล', 'การ์ด', 'บัตรเข้างาน', 'ตรวจรางวัล', 'เช็กรางวัล', 'เช็คผล', 'สุ่มรางวัล'];
+      const sysSecondary = ['ไลน์', 'ลื่น', 'ไวมาก', 'รวดเร็ว', 'สะดวก', 'ทันสมัย', 'ไม่ต้องต่อคิว', 'คิวไม่ยาว', 'แจ้งเตือน', 'เรียลไทม์', 'หน้าจอ', 'ใช้งานง่าย'];
+      const ovPrimary = ['ภาพรวม', 'การจัดงาน', 'จัดงาน', 'งานปีใหม่', 'บรรยากาศ', 'อาหาร', 'ดนตรี', 'วงดนตรี', 'นักร้อง', 'คอนเสิร์ต', 'สถานที่', 'โรงแรม', 'ปาร์ตี้', 'อบอุ่น', 'ของรางวัล', 'แจกรางวัล', 'ทีมงาน', 'ปีหน้า'];
+      const ovSecondary = ['สนุก', 'ประทับใจ', 'มีความสุข', 'รอยยิ้ม', 'เต็มที่', 'สุดยอด', 'ยอดเยี่ยม', 'ขอบคุณ'];
 
       const scored = positives.map((item, idx) => {
         const raw = String(item.comment || '').trim();
         const lower = raw.toLowerCase();
-
         let detailScore = Math.min(raw.length, 240) * 0.42 + (Number(item.score) === 5 ? 22 : 8);
-        detailMarkers.forEach((m) => {
-          if (lower.includes(m)) detailScore += 10;
-        });
+        detailMarkers.forEach((m) => { if (lower.includes(m)) detailScore += 10; });
 
         let mcPrimaryHits = 0;
         let mcKwScore = 0;
-        mcPrimary.forEach((kw) => {
-          if (lower.includes(kw)) {
-            mcPrimaryHits++;
-            mcKwScore += 75;
-          }
-        });
-        if (/(?:^|[^a-z0-9])mc(?:$|[^a-z0-9])/i.test(lower)) {
-          mcPrimaryHits++;
-          mcKwScore += 75;
-        }
-        mcSecondary.forEach((kw) => {
-          if (lower.includes(kw)) mcKwScore += 28;
-        });
+        mcPrimary.forEach((kw) => { if (lower.includes(kw)) { mcPrimaryHits++; mcKwScore += 75; } });
+        if (/(?:^|[^a-z0-9])mc(?:$|[^a-z0-9])/i.test(lower)) { mcPrimaryHits++; mcKwScore += 75; }
+        mcSecondary.forEach((kw) => { if (lower.includes(kw)) mcKwScore += 28; });
         const mcEligible = mcPrimaryHits > 0 || lower.includes('ดำเนินรายการ') || lower.includes('เอนเตอร์เทน');
 
         let sysKwScore = 0;
-        sysPrimary.forEach((kw) => {
-          if (lower.includes(kw)) sysKwScore += 45;
-        });
-        if (/(?:^|[^a-z0-9])(qr|liff|flex|e-ticket|web|app)(?:$|[^a-z0-9])/i.test(lower)) {
-          sysKwScore += 45;
-        }
-        sysSecondary.forEach((kw) => {
-          if (lower.includes(kw)) sysKwScore += 18;
-        });
+        sysPrimary.forEach((kw) => { if (lower.includes(kw)) sysKwScore += 45; });
+        if (/(?:^|[^a-z0-9])(qr|liff|flex|e-ticket|web|app)(?:$|[^a-z0-9])/i.test(lower)) sysKwScore += 45;
+        sysSecondary.forEach((kw) => { if (lower.includes(kw)) sysKwScore += 18; });
 
         let ovKwScore = 0;
-        ovPrimary.forEach((kw) => {
-          if (lower.includes(kw)) ovKwScore += 42;
-        });
-        ovSecondary.forEach((kw) => {
-          if (lower.includes(kw)) ovKwScore += 16;
-        });
+        ovPrimary.forEach((kw) => { if (lower.includes(kw)) ovKwScore += 42; });
+        ovSecondary.forEach((kw) => { if (lower.includes(kw)) ovKwScore += 16; });
 
         const pureTechPenalty = ovKwScore === 0 && sysKwScore >= 45 ? -35 : 0;
 
@@ -1155,12 +1770,7 @@
       let ovPicked = pickBest((c) => c.ovKwScore > 0, 'ovTotal');
       if (!ovPicked) ovPicked = pickBest(() => true, 'ovTotal');
 
-      return {
-        mode: 'SMART_NLP',
-        system: sysPicked,
-        mc: mcPicked,
-        overall: ovPicked
-      };
+      return { system: sysPicked, mc: mcPicked, overall: ovPicked };
     }
 
     /**
@@ -1171,7 +1781,7 @@
       reportState.isFetching = true;
 
       const spinEl = document.getElementById('syncSpinIcon');
-      spinEl.classList.add('animate-spin');
+      if (spinEl) spinEl.classList.add('animate-spin');
 
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), CONFIG.FETCH_TIMEOUT_MS);
@@ -1200,6 +1810,14 @@
 
         renderAllReportSections(res);
 
+        // เปิดป๊อปอัปต้อนรับผู้บริหารอัตโนมัติในการโหลดครั้งแรก (ยกเว้นเปิดโหมด ?email=1)
+        if (!reportState.hasShownInitialPopup) {
+          reportState.hasShownInitialPopup = true;
+          if (!reportState.isEmailBuilderMode) {
+            setTimeout(() => openWelcomePopup(), 180);
+          }
+        }
+
         if (isManual) {
           showToast('อัปเดตตัวเลขสดจากฐานข้อมูลเรียบร้อยแล้ว');
         }
@@ -1207,19 +1825,22 @@
         clearTimeout(timeoutId);
         document.getElementById('reportLoadingState').classList.add('hidden');
         const errBanner = document.getElementById('apiErrorBanner');
-        document.getElementById('apiErrorDetail').textContent =
-          'รายละเอียด: ' + (err.name === 'AbortError' ? 'การเชื่อมต่อใช้เวลานานเกินไป กรุณากดปุ่มรีเฟรชอีกครั้ง' : err.message);
+        setElText(
+          'apiErrorDetail',
+          'รายละเอียด: ' + (err.name === 'AbortError' ? 'การเชื่อมต่อใช้เวลานานเกินไป กรุณากดปุ่มรีเฟรชอีกครั้ง' : err.message)
+        );
         errBanner.classList.remove('hidden');
-        document.getElementById('liveDot').className = 'w-2 h-2 rounded-full bg-amber-500';
-        document.getElementById('updatedAtLabel').textContent = 'รอดึงข้อมูลอีกครั้ง';
+        const dot = document.getElementById('liveDot');
+        if (dot) dot.className = 'w-2 h-2 rounded-full bg-amber-500';
+        setElText('updatedAtLabel', 'รอดึงข้อมูลอีกครั้ง');
       } finally {
         reportState.isFetching = false;
-        spinEl.classList.remove('animate-spin');
+        if (spinEl) spinEl.classList.remove('animate-spin');
       }
     }
 
     /**
-     * อัปเดตตัวเลขและกราฟมินิมอลครบทุกส่วนแบบไม่กระพริบ
+     * อัปเดตข้อมูลสดครบทุกจุด: ป๊อปอัป + แถบตรึงด้านบน + การ์ดหลัก + ตาราง
      */
     function renderAllReportSections(data) {
       const ov = data.overview || {};
@@ -1228,42 +1849,91 @@
       const teams = Array.isArray(data.teams) ? data.teams : [];
       const prizeGroups = Array.isArray(data.prizeGroups) ? data.prizeGroups : [];
 
-      document.getElementById('heroEventTitle').textContent =
-        'สรุปภาพรวมการจัดงาน ' + (data.eventName || 'Operations New Year Party 2027');
-      document.getElementById('liveDot').className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
-      document.getElementById('updatedAtLabel').textContent = 'ข้อมูลสด • ' + (data.updatedAt || '');
+      const evtName = data.eventName || 'Operations New Year Party 2027';
+      const fullReportTitle = 'สรุปภาพรวมการจัดงาน ' + evtName;
+      setElText('heroEventTitle', fullReportTitle);
+      setElText('stickyEventTitle', fullReportTitle);
+      setElText('popupEventTitle', 'บทสรุปความสำเร็จการจัดงาน ' + evtName);
 
-      // 1) KPI Cards ทั้ง 4 กล่อง
-      document.getElementById('kpiRegCount').textContent = Number(ov.totalRegistered || 0).toLocaleString();
-      document.getElementById('kpiRegPctBadge').textContent = (ov.regRatePct || 0) + '% ของพนักงาน';
-      document.getElementById('kpiRegSubText').textContent =
-        'แจ้งร่วมงาน ' + Number(ov.regAttending || 0).toLocaleString() + ' ท่าน';
+      const dot = document.getElementById('liveDot');
+      if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+      setElText('updatedAtLabel', 'ข้อมูลสด • ' + (data.updatedAt || ''));
 
-      document.getElementById('kpiCheckInCount').textContent = Number(ov.totalCheckedIn || 0).toLocaleString();
-      document.getElementById('kpiCheckInPctBadge').textContent =
-        (ov.checkInVsAttendingPct || 0) + '% ของผู้แจ้งร่วมงาน';
-
-      document.getElementById('kpiPrizeAwarded').textContent = Number(ov.totalPrizesAwarded || 0).toLocaleString();
-      document.getElementById('kpiPrizeTargetUnit').textContent =
-        '/ ' + Number(ov.totalPrizesTarget || 251).toLocaleString();
-      document.getElementById('kpiPrizePctBadge').textContent =
-        ov.totalPrizesAwarded >= ov.totalPrizesTarget && ov.totalPrizesTarget > 0
-          ? 'ส่งมอบครบ 100%'
-          : 'ส่งมอบแล้ว ' + (ov.prizeAwardedPct || 0) + '%';
-
+      const totalReg = Number(ov.totalRegistered || 0);
+      const regAttending = Number(ov.regAttending || 0);
+      const totalCheckIn = Number(ov.totalCheckedIn || 0);
+      const checkInRate = Number(ov.checkInVsAttendingPct || 0);
+      const regRate = Number(ov.regRatePct || 0);
+      const prizeAwarded = Number(ov.totalPrizesAwarded || 0);
+      const prizeTarget = Number(ov.totalPrizesTarget || 251);
       const hasFb = Number(fb.totalResponses || 0) > 0;
-      document.getElementById('kpiCsatAvg').textContent = hasFb ? Number(fb.avgScore).toFixed(2) : '-';
-      document.getElementById('kpiCsatTopBoxBadge').textContent = hasFb
-        ? 'ประทับใจ ' + fb.topTwoBoxPct + '%'
-        : 'รอรับเสียงสะท้อน';
-      document.getElementById('kpiCsatCountSub').textContent =
-        'ผู้ร่วมแชร์ ' + Number(fb.totalResponses || 0).toLocaleString() + ' ท่าน';
+      const avgScoreTxt = hasFb ? Number(fb.avgScore).toFixed(2) : '-';
+      const overallWinRateVsReg = totalReg > 0 ? ((prizeAwarded / totalReg) * 100).toFixed(1) : '0.0';
+
+      // อัปเดตป๊อปอัปต้อนรับผู้บริหาร
+      setElText('popCheckInRate', checkInRate + '%');
+      setElText(
+        'popAttendanceDesc',
+        'เข้าร่วมงานหน้างานจริง ' +
+          totalCheckIn.toLocaleString() +
+          ' ท่าน (จากผู้แจ้งร่วมงาน ' +
+          regAttending.toLocaleString() +
+          ' ท่าน) สแกนไวไร้คิวสะสม'
+      );
+      setElText('popRegTotalMeta', 'ลงทะเบียนรวม ' + totalReg.toLocaleString() + ' ท่าน (' + regRate + '%)');
+      setElText(
+        'popPeakMeta',
+        tl.peakSlotCount > 0 ? 'พีคสุด ' + tl.peakSlotLabel + ' (' + tl.peakSlotCount + ' ท่าน)' : 'สแกนไว < 2 วิ/ท่าน'
+      );
+
+      setElText('popCsatScore', hasFb ? Number(fb.avgScore).toFixed(2) : '0.00');
+      setElText(
+        'popRewardFairnessDesc',
+        'ส่งมอบแล้ว ' +
+          prizeAwarded.toLocaleString() +
+          ' / ' +
+          prizeTarget.toLocaleString() +
+          ' รางวัล โดยผู้ลงทะเบียนทั้ง ' +
+          totalReg.toLocaleString() +
+          ' ท่านมีสิทธิ์ลุ้นเท่าเทียมกัน 100%'
+      );
+      setElText('popPositivePctMeta', hasFb ? 'ประทับใจ ' + fb.topTwoBoxPct + '%' : 'เปิดรับเสียงสะท้อนสด');
+      setElText('popWinRateRegMeta', 'อัตราได้รับรางวัลเฉลี่ย ' + overallWinRateVsReg + '%');
+
+      // อัปเดตแถบตรึงด้านบน (Sticky Overview Dock)
+      setElText('stickyRegCount', totalReg.toLocaleString());
+      setElText('stickyRegPct', '(' + regRate + '%)');
+      setElText('stickyCheckInCount', totalCheckIn.toLocaleString());
+      setElText('stickyCheckInPct', '(' + checkInRate + '%)');
+      setElText('stickyPrizeAwarded', prizeAwarded.toLocaleString());
+      setElText('stickyPrizeTarget', '/' + prizeTarget.toLocaleString());
+      setElText('stickyCsatAvg', avgScoreTxt);
+      setElText('stickyCsatCountBadge', Number(fb.totalResponses || 0).toLocaleString() + ' ท่าน');
+
+      // 1) KPI Cards ทั้ง 4 กล่องบนหน้าหลัก
+      setElText('kpiRegCount', totalReg.toLocaleString());
+      setElText('kpiRegPctBadge', regRate + '% ของพนักงาน');
+      setElText('kpiRegSubText', 'แจ้งร่วมงาน ' + regAttending.toLocaleString() + ' ท่าน');
+
+      setElText('kpiCheckInCount', totalCheckIn.toLocaleString());
+      setElText('kpiCheckInPctBadge', checkInRate + '% ของผู้แจ้งร่วมงาน');
+
+      setElText('kpiPrizeAwarded', prizeAwarded.toLocaleString());
+      setElText('kpiPrizeTargetUnit', '/ ' + prizeTarget.toLocaleString());
+      setElText(
+        'kpiPrizePctBadge',
+        prizeAwarded >= prizeTarget && prizeTarget > 0 ? 'ส่งมอบครบ 100%' : 'ส่งมอบแล้ว ' + (ov.prizeAwardedPct || 0) + '%'
+      );
+
+      setElText('kpiCsatAvg', avgScoreTxt);
+      setElText('kpiCsatTopBoxBadge', hasFb ? 'ประทับใจ ' + fb.topTwoBoxPct + '%' : 'รอรับเสียงสะท้อน');
+      setElText('kpiCsatCountSub', 'ผู้ร่วมแชร์ ' + Number(fb.totalResponses || 0).toLocaleString() + ' ท่าน');
 
       // ลิ้นชัก 1: ช่วงเวลาสแกน + ยอดเข้างานรายทีม
-      document.getElementById('peakTimeSlotBadge').textContent =
-        tl.peakSlotCount > 0
-          ? 'ช่วงพีคสุด ' + tl.peakSlotLabel + ' (' + tl.peakSlotCount + ' ท่าน)'
-          : 'รอข้อมูลเวลาสแกน';
+      setElText(
+        'peakTimeSlotBadge',
+        tl.peakSlotCount > 0 ? 'ช่วงพีคสุด ' + tl.peakSlotLabel + ' (' + tl.peakSlotCount + ' ท่าน)' : 'รอข้อมูลเวลาสแกน'
+      );
 
       const slots = Array.isArray(tl.slots) ? tl.slots : [];
       const maxSlot = Math.max(1, ...slots.map((s) => Number(s.count || 0)));
@@ -1292,28 +1962,28 @@
           return (
             '<tr class="hover:bg-white/80">' +
             '  <td class="thai-safe py-2 pr-2 font-semibold text-slate-800">' + escapeHtml(t.team) + '</td>' +
-            '  <td class="py-2 px-2 text-right text-slate-600">' + t.registered.toLocaleString() + '</td>' +
-            '  <td class="py-2 px-2 text-right text-slate-600">' + t.attending.toLocaleString() + '</td>' +
-            '  <td class="py-2 px-2 text-right font-bold text-emerald-700">' + t.checkedIn.toLocaleString() + '</td>' +
-            '  <td class="py-2 pl-2 text-right font-semibold text-slate-700">' + t.attendancePct + '%</td>' +
+            '  <td class="py-2 px-2 text-right text-slate-600">' + Number(t.registered || 0).toLocaleString() + '</td>' +
+            '  <td class="py-2 px-2 text-right text-slate-600">' + Number(t.attending || 0).toLocaleString() + '</td>' +
+            '  <td class="py-2 px-2 text-right font-bold text-emerald-700">' + Number(t.checkedIn || 0).toLocaleString() + '</td>' +
+            '  <td class="py-2 pl-2 text-right font-semibold text-slate-700">' + (t.attendancePct || 0) + '%</td>' +
             '</tr>'
           );
         })
         .join('');
 
       // 2) เสียงสะท้อนและความประทับใจจากเพื่อนพนักงาน
-      document.getElementById('fbTotalBadge').textContent =
-        Number(fb.totalResponses || 0).toLocaleString() + ' เสียงสะท้อน';
-      document.getElementById('fbChannelPill').textContent =
-        'LINE Flex ' + Number((fb.channelCounts && fb.channelCounts.lineFlex) || 0).toLocaleString() +
-        ' • หน้าเว็บ ' + Number((fb.channelCounts && fb.channelCounts.webPopup) || 0).toLocaleString();
+      setElText('fbTotalBadge', Number(fb.totalResponses || 0).toLocaleString() + ' เสียงสะท้อน');
+      setElText(
+        'fbChannelPill',
+        'LINE Flex ' +
+          Number((fb.channelCounts && fb.channelCounts.lineFlex) || 0).toLocaleString() +
+          ' • หน้าเว็บ ' +
+          Number((fb.channelCounts && fb.channelCounts.webPopup) || 0).toLocaleString()
+      );
 
-      document.getElementById('fbHeroAvgNum').textContent = hasFb ? Number(fb.avgScore).toFixed(2) : '0.00';
-      document.getElementById('fbHeroPositivePct').textContent = hasFb
-        ? 'ระดับดีมาก–ยอดเยี่ยม ' + fb.topTwoBoxPct + '%'
-        : 'กำลังเปิดรับเสียงสะท้อนจากพนักงาน';
-      document.getElementById('fbHeroResponseRate').textContent =
-        'คิดเป็น ' + (fb.responseVsRegPct || 0) + '% ของผู้ลงทะเบียนทั้งหมด';
+      setElText('fbHeroAvgNum', hasFb ? Number(fb.avgScore).toFixed(2) : '0.00');
+      setElText('fbHeroPositivePct', hasFb ? 'ระดับดีมาก–ยอดเยี่ยม ' + fb.topTwoBoxPct + '%' : 'กำลังเปิดรับเสียงสะท้อนจากพนักงาน');
+      setElText('fbHeroResponseRate', 'คิดเป็น ' + (fb.responseVsRegPct || 0) + '% ของผู้ลงทะเบียนทั้งหมด');
 
       const dist = fb.distribution || {};
       const totalResp = Math.max(1, Number(fb.totalResponses || 0));
@@ -1338,16 +2008,10 @@
       }
       document.getElementById('emotionDistributionGrid').innerHTML = distHtml;
 
-      // เปรียบเทียบ 2 กลุ่มคู่กัน (มาร่วมงาน vs ออนไลน์)
-      document.getElementById('fbAttendedSub').textContent =
-        'ผู้ร่วมแชร์ ' + Number(fb.attendedCount || 0).toLocaleString() + ' ท่าน';
-      document.getElementById('fbAttendedAvgPill').textContent =
-        fb.attendedCount > 0 ? '★ ' + Number(fb.attendedAvgScore).toFixed(2) : 'รอข้อมูล';
-
-      document.getElementById('fbRemoteSub').textContent =
-        'ผู้ร่วมแชร์ ' + Number(fb.remoteCount || 0).toLocaleString() + ' ท่าน';
-      document.getElementById('fbRemoteAvgPill').textContent =
-        fb.remoteCount > 0 ? '★ ' + Number(fb.remoteAvgScore).toFixed(2) : 'รอข้อมูล';
+      setElText('fbAttendedSub', 'ผู้ร่วมแชร์ ' + Number(fb.attendedCount || 0).toLocaleString() + ' ท่าน');
+      setElText('fbAttendedAvgPill', fb.attendedCount > 0 ? '★ ' + Number(fb.attendedAvgScore).toFixed(2) : 'รอข้อมูล');
+      setElText('fbRemoteSub', 'ผู้ร่วมแชร์ ' + Number(fb.remoteCount || 0).toLocaleString() + ' ท่าน');
+      setElText('fbRemoteAvgPill', fb.remoteCount > 0 ? '★ ' + Number(fb.remoteAvgScore).toFixed(2) : 'รอข้อมูล');
 
       document.getElementById('attendedTopTagsList').innerHTML = renderTopTagsBarsHtml(
         fb.topTagsAttended,
@@ -1360,24 +2024,16 @@
         'ยังไม่มีข้อมูลหัวข้อจากกลุ่มร่วมลุ้นผ่าน LINE'
       );
 
-      // การ์ด AI คัดสรรข้อความความประทับใจ 3 มิติ (ระบบดิจิทัล / พิธีกร / ภาพรวมงาน)
-      const curated = fb.curatedHighlights
-        ? fb.curatedHighlights
-        : buildClientCuratedFallback(fb.allComments || fb.featuredComments || []);
-
-      const modeBadge = document.getElementById('aiCuratedModeBadge');
-      if (modeBadge) {
-        modeBadge.textContent =
-          curated.mode === 'GEMINI_AI' ? '✦ Gemini AI Curated' : '✦ AI Smart Selection';
-      }
+      // การ์ด AI 3 มิติ พร้อมระบบสำรองอัตโนมัติ
+      const curated = resolveThreeHighlightPillars(fb);
+      setElText('aiCuratedModeBadge', curated.mode === 'GEMINI_AI' ? '✦ Gemini AI Curated' : '✦ AI Smart Selection');
 
       const highlightPillars = [
         {
-          key: 'system',
           badgeText: '1. ประทับใจระบบดิจิทัล',
           badgeCls: 'bg-rose-50 text-[#E60012] border-rose-200/80',
           cardBorderCls: 'border-rose-200/70 bg-gradient-to-b from-white to-rose-50/25',
-          emptyHint: 'รอคัดเลือกข้อความที่กล่าวถึงระบบลงทะเบียน การสแกน QR หรือการเช็กรางวัล',
+          emptyHint: 'รอคัดเลือกข้อความความประทับใจด้านระบบลงทะเบียนและการสแกน QR',
           illusSvg:
             '<div class="w-10 h-10 rounded-2xl bg-rose-50 border border-rose-100 flex items-center justify-center shrink-0">' +
             '  <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">' +
@@ -1386,14 +2042,13 @@
             '    <line x1="12" y1="21" x2="20" y2="21" stroke="#F59E0B" stroke-width="1.8" stroke-linecap="round"/>' +
             '  </svg>' +
             '</div>',
-          data: curated.system || null
+          data: curated.system
         },
         {
-          key: 'mc',
-          badgeText: '2. ชื่นชมพิธีกรบนเวที',
+          badgeText: curated.mcIsFallback ? '2. ไฮไลท์สีสันและกิจกรรมบนเวที' : '2. ชื่นชมพิธีกรบนเวที',
           badgeCls: 'bg-amber-50 text-[#9A6B08] border-amber-200/90',
           cardBorderCls: 'border-amber-200/80 bg-gradient-to-b from-white to-amber-50/30',
-          emptyHint: 'รอคัดเลือกข้อความที่กล่าวชื่นชมพิธีกรและการดำเนินรายการบนเวที',
+          emptyHint: 'รอคัดเลือกข้อความชื่นชมพิธีกรและกิจกรรมบนเวที',
           illusSvg:
             '<div class="w-10 h-10 rounded-2xl bg-amber-50 border border-amber-200/80 flex items-center justify-center shrink-0">' +
             '  <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">' +
@@ -1402,14 +2057,13 @@
             '    <path d="M16 21.5V26.5M12 26.5H20" stroke="#E60012" stroke-width="1.8" stroke-linecap="round"/>' +
             '  </svg>' +
             '</div>',
-          data: curated.mc || null
+          data: curated.mc
         },
         {
-          key: 'overall',
           badgeText: '3. ชื่นชมภาพรวมการจัดงาน',
           badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200/90',
           cardBorderCls: 'border-emerald-200/75 bg-gradient-to-b from-white to-emerald-50/25',
-          emptyHint: 'รอคัดเลือกข้อความที่กล่าวถึงบรรยากาศ อาหาร ดนตรี และภาพรวมของงาน',
+          emptyHint: 'รอคัดเลือกข้อความชื่นชมบรรยากาศและภาพรวมการจัดงาน',
           illusSvg:
             '<div class="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center shrink-0">' +
             '  <svg class="w-6 h-6" viewBox="0 0 32 32" fill="none">' +
@@ -1417,12 +2071,11 @@
             '    <circle cx="24" cy="8" r="2" fill="#F59E0B"/>' +
             '  </svg>' +
             '</div>',
-          data: curated.overall || null
+          data: curated.overall
         }
       ];
 
-      const featuredGrid = document.getElementById('featuredCommentsGrid');
-      featuredGrid.innerHTML = highlightPillars
+      document.getElementById('featuredCommentsGrid').innerHTML = highlightPillars
         .map((p) => {
           if (!p.data) {
             return (
@@ -1437,7 +2090,6 @@
               '</article>'
             );
           }
-
           const item = p.data;
           return (
             '<article class="minimal-subcard p-5 flex flex-col justify-between gap-3.5 ' + p.cardBorderCls + '">' +
@@ -1466,98 +2118,190 @@
         })
         .join('');
 
-      // ลิ้นชัก 2: ประเด็นข้อเสนอแนะ & ข้อความทั้งหมด
-      const impTags = Array.isArray(fb.topTagsImprove) ? fb.topTagsImprove : [];
-      document.getElementById('improveTagsWrap').innerHTML =
-        impTags.length > 0
-          ? impTags
-              .map((it) => {
-                return (
-                  '<span class="thai-safe inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-rose-200 text-xs text-slate-700">' +
-                  '  <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>' +
-                  '  <span>' + escapeHtml(it.tag) + '</span>' +
-                  '  <strong class="text-rose-700 tabular-nums">(' + it.count + ')</strong>' +
-                  '</span>'
-                );
-              })
-              .join('')
-          : '<span class="thai-safe text-xs text-emerald-700 font-medium">✓ ยังไม่พบประเด็นร้องเรียนหรือจุดติดขัดที่มีนัยสำคัญ</span>';
-
+      // ลิ้นชัก 2: ตาราง Voice-to-Action AAR + รายการข้อความทั้งหมด
+      renderVoiceToActionAar(fb.topTagsImprove);
       renderAllCommentsDrawer();
 
-      // 3) สรุปยอดของรางวัลแยกตามทีม (แสดงทันที)
-      const maxTeamPrize = Math.max(1, ...teams.map((t) => Number(t.prizesWon || 0)));
-      const rankingEl = document.getElementById('teamPrizesRankingList');
-      if (teams.length === 0) {
-        rankingEl.innerHTML =
-          '<div class="md:col-span-2 minimal-subcard p-5 text-center text-xs text-slate-500">ยังไม่มีข้อมูลรางวัลรายทีม</div>';
-      } else {
-        rankingEl.innerHTML = teams
-          .map((t, idx) => {
-            const wPct = Math.round((t.prizesWon / maxTeamPrize) * 100);
-            const medalCls =
-              idx === 0
-                ? 'bg-amber-100 text-amber-900 border-amber-300'
-                : idx === 1
-                ? 'bg-slate-200/80 text-slate-800 border-slate-300'
-                : idx === 2
-                ? 'bg-orange-100 text-orange-900 border-orange-200'
-                : 'bg-slate-100 text-slate-500 border-slate-200';
-
-            return (
-              '<div class="minimal-subcard p-4 bg-white space-y-2">' +
-              '  <div class="flex items-center justify-between gap-2">' +
-              '    <div class="flex items-center gap-2.5 min-w-0">' +
-              '      <span class="w-6 h-6 rounded-full border text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ' + medalCls + '">' + (idx + 1) + '</span>' +
-              '      <span class="thai-safe text-xs sm:text-sm font-bold text-slate-900 truncate">' + escapeHtml(t.team) + '</span>' +
-              '    </div>' +
-              '    <div class="text-right shrink-0">' +
-              '      <span class="tabular-nums text-base font-bold text-[#E60012]">' + t.prizesWon.toLocaleString() + '</span>' +
-              '      <span class="text-[11px] text-slate-500"> รางวัล</span>' +
-              '    </div>' +
-              '  </div>' +
-              '  <div class="h-2 rounded-full bg-slate-100 overflow-hidden">' +
-              '    <div class="h-full rounded-full bg-gradient-to-r from-[#E60012] to-[#F59E0B]" style="width:' + wPct + '%"></div>' +
-              '  </div>' +
-              '  <div class="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">' +
-              '    <span>ผู้เช็คอินในทีม ' + t.checkedIn.toLocaleString() + ' ท่าน</span>' +
-              '    <span>ลงทะเบียนรวม ' + t.registered.toLocaleString() + ' ท่าน</span>' +
-              '  </div>' +
-              '</div>'
-            );
-          })
-          .join('');
+      // 3) สรุปการกระจายของรางวัลแยกตามทีม (เทียบจากผู้ลงทะเบียนที่มีสิทธิ์ทุกคน)
+      const bannerEl = document.getElementById('equalRightsBannerText');
+      if (bannerEl) {
+        bannerEl.innerHTML =
+          'ผู้มีสิทธิ์ลุ้นรางวัลรวม <strong>' +
+          totalReg.toLocaleString() +
+          ' ท่าน</strong> (ผู้ลงทะเบียนทั้งหมด) • ส่งมอบแล้ว <strong>' +
+          prizeAwarded.toLocaleString() +
+          ' รางวัล</strong> (คิดเป็นอัตราได้รับรางวัลเฉลี่ย <strong>' +
+          overallWinRateVsReg +
+          '%</strong>)';
       }
 
-      // ลิ้นชัก 3: การ์ดหมวดรางวัล + ตาราง Matrix ทีม x หมวดรางวัล (คลิกหัวคอลัมน์เรียงลำดับได้)
+      reportState.latestMatrixTeams = teams.slice();
+      reportState.latestMatrixPrizeGroups = prizeGroups.slice();
+
+      renderTeamPrizeRankingCards();
+
       document.getElementById('prizeCategoryCards').innerHTML = prizeGroups
         .map((pg) => {
           return (
             '<div class="minimal-subcard p-3.5 bg-white">' +
             '  <p class="thai-safe text-[11px] text-slate-500 truncate">' + escapeHtml(pg.prizeGroup) + '</p>' +
             '  <p class="tabular-nums text-lg font-bold text-slate-900 mt-0.5">' +
-                 pg.awardedQty.toLocaleString() +
-            '    <span class="text-xs font-normal text-slate-400">/ ' + pg.totalQty.toLocaleString() + ' รางวัล</span>' +
+                 Number(pg.awardedQty || 0).toLocaleString() +
+            '    <span class="text-xs font-normal text-slate-400">/ ' + Number(pg.totalQty || 0).toLocaleString() + ' รางวัล</span>' +
             '  </p>' +
             '</div>'
           );
         })
         .join('');
 
-      reportState.latestMatrixTeams = teams.slice();
-      reportState.latestMatrixPrizeGroups = prizeGroups.slice();
       renderSortableTeamPrizeMatrix();
 
       // 4) ข้อมูลเชิงเทคนิคท้ายหน้า
-      document.getElementById('techLineStatText').textContent =
-        'ผูกบัญชี LINE สำเร็จ ' + Number(ov.lineLinkedCount || 0).toLocaleString() +
-        ' ท่าน • แจ้งผลผู้โชคดีทาง LINE ' + Number(ov.linePushWinnerSent || 0).toLocaleString() + ' รายการ';
+      setElText(
+        'techLineStatText',
+        'ผูกบัญชี LINE สำเร็จ ' +
+          Number(ov.lineLinkedCount || 0).toLocaleString() +
+          ' ท่าน • แจ้งผลผู้โชคดีทาง LINE ' +
+          Number(ov.linePushWinnerSent || 0).toLocaleString() +
+          ' รายการ'
+      );
     }
 
     /**
-     * ========================================================================
-     * SORTABLE TEAM PRIZE MATRIX MODULE (คลิกหัวตารางเรียงลำดับ + สลับการ์ดมือถือ)
-     * ========================================================================
+     * สร้างกรอบแนวทางพัฒนางานครั้งถัดไป (Voice-to-Action AAR) จากหัวข้อที่พนักงานเสนอแนะ
+     */
+    function renderVoiceToActionAar(improveTags) {
+      const box = document.getElementById('improveAarContainer');
+      if (!box) return;
+
+      const list = Array.isArray(improveTags) ? improveTags : [];
+      if (list.length === 0) {
+        box.innerHTML =
+          '<div class="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3.5 py-2.5 text-xs text-emerald-800 font-medium thai-safe">' +
+          '✓ ยังไม่พบประเด็นติดขัดที่มีนัยสำคัญ • คณะทำงานสามารถคงมาตรฐานระบบลงทะเบียนและการสแกน QR รูปแบบนี้เป็นต้นแบบในปีถัดไปได้ทันที' +
+          '</div>';
+        return;
+      }
+
+      function suggestNextAction(tagText) {
+        const t = String(tagText || '');
+        if (t.includes('สแกน') || t.includes('คิว')) return 'เพิ่มจุดสตาฟสแกนเสริมช่วงพีค 18:15–18:45 น. และเปิดช่อง Fast Track แยกชัดเจน';
+        if (t.includes('ค้นหา') || t.includes('รางวัล')) return 'เพิ่มปุ่มกรองรางวัลของตัวเองอัตโนมัติจาก LINE Profile ทันทีที่เปิดหน้าประกาศผล';
+        if (t.includes('ลงทะเบียน')) return 'แนบคู่มือภาพสั้น 3 ขั้นตอนใน Rich Menu ก่อนวันงาน 3 วัน';
+        if (t.includes('แจ้งเตือน') || t.includes('LINE')) return 'ตั้งเวลาส่งการ์ดแจ้งเตือนล่วงหน้าและแบ่ง Batch ส่งตามสังกัดทีม';
+        return 'นำข้อมูลเสนอคณะทำงานเพื่อปรับรูปแบบกิจกรรมและสิ่งอำนวยความสะดวกในงานครั้งถัดไป';
+      }
+
+      box.innerHTML = list
+        .map((it) => {
+          return (
+            '<div class="rounded-xl bg-[#FCFBF9] border border-slate-200/80 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">' +
+            '  <div class="flex items-center gap-2">' +
+            '    <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10.5px] tabular-nums shrink-0">' + it.count + ' เสียง</span>' +
+            '    <span class="thai-safe font-semibold text-slate-800">' + escapeHtml(it.tag) + '</span>' +
+            '  </div>' +
+            '  <div class="thai-safe text-[11.5px] text-emerald-800 bg-emerald-50/80 border border-emerald-200/70 rounded-lg px-2.5 py-1">' +
+            '    <strong>แนวทางต่อยอด:</strong> ' + escapeHtml(suggestNextAction(it.tag)) +
+            '  </div>' +
+            '</div>'
+          );
+        })
+        .join('');
+    }
+
+    /**
+     * การ์ดอันดับรางวัลรายทีม (สลับเรียงตาม จำนวนรางวัลรวม หรือ % เทียบผู้ลงทะเบียนในทีม)
+     */
+    function setTeamPrizeCardSort(mode) {
+      reportState.teamCardSortMode = mode === 'RATE' ? 'RATE' : 'COUNT';
+      const btnCount = document.getElementById('btnTeamCardSort_COUNT');
+      const btnRate = document.getElementById('btnTeamCardSort_RATE');
+      if (btnCount && btnRate) {
+        const isCount = reportState.teamCardSortMode === 'COUNT';
+        btnCount.className = isCount
+          ? 'thai-safe px-2.5 py-1 rounded-lg font-semibold bg-slate-900 text-white transition'
+          : 'thai-safe px-2.5 py-1 rounded-lg font-medium text-slate-600 hover:text-slate-900 transition';
+        btnRate.className = !isCount
+          ? 'thai-safe px-2.5 py-1 rounded-lg font-semibold bg-slate-900 text-white transition'
+          : 'thai-safe px-2.5 py-1 rounded-lg font-medium text-slate-600 hover:text-slate-900 transition';
+      }
+      renderTeamPrizeRankingCards();
+    }
+
+    function renderTeamPrizeRankingCards() {
+      const rankingEl = document.getElementById('teamPrizesRankingList');
+      if (!rankingEl) return;
+
+      const rawTeams = Array.isArray(reportState.latestMatrixTeams) ? reportState.latestMatrixTeams : [];
+      if (rawTeams.length === 0) {
+        rankingEl.innerHTML =
+          '<div class="md:col-span-2 minimal-subcard p-5 text-center text-xs text-slate-500">ยังไม่มีข้อมูลรางวัลรายทีม</div>';
+        return;
+      }
+
+      const enriched = rawTeams.map((t) => {
+        const reg = Number(t.registered || 0);
+        const won = Number(t.prizesWon || 0);
+        const winRateVsReg = reg > 0 ? Number(((won / reg) * 100).toFixed(1)) : 0;
+        return Object.assign({}, t, { winRateVsReg });
+      });
+
+      const isRateMode = reportState.teamCardSortMode === 'RATE';
+      enriched.sort((a, b) => {
+        if (isRateMode) {
+          if (b.winRateVsReg !== a.winRateVsReg) return b.winRateVsReg - a.winRateVsReg;
+          return b.prizesWon - a.prizesWon;
+        }
+        if (b.prizesWon !== a.prizesWon) return b.prizesWon - a.prizesWon;
+        return b.winRateVsReg - a.winRateVsReg;
+      });
+
+      const maxCount = Math.max(1, ...enriched.map((t) => Number(t.prizesWon || 0)));
+      const maxRate = Math.max(1, ...enriched.map((t) => Number(t.winRateVsReg || 0)));
+
+      rankingEl.innerHTML = enriched
+        .map((t, idx) => {
+          const barWidth = isRateMode
+            ? Math.min(100, Math.round((t.winRateVsReg / maxRate) * 100))
+            : Math.min(100, Math.round((t.prizesWon / maxCount) * 100));
+
+          const medalCls =
+            idx === 0
+              ? 'bg-amber-100 text-amber-900 border-amber-300'
+              : idx === 1
+              ? 'bg-slate-200/80 text-slate-800 border-slate-300'
+              : idx === 2
+              ? 'bg-orange-100 text-orange-900 border-orange-200'
+              : 'bg-slate-100 text-slate-500 border-slate-200';
+
+          return (
+            '<div class="minimal-subcard p-4 bg-white space-y-2">' +
+            '  <div class="flex items-center justify-between gap-2">' +
+            '    <div class="flex items-center gap-2.5 min-w-0">' +
+            '      <span class="w-6 h-6 rounded-full border text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums ' + medalCls + '">' + (idx + 1) + '</span>' +
+            '      <span class="thai-safe text-xs sm:text-sm font-bold text-slate-900 truncate">' + escapeHtml(t.team) + '</span>' +
+            '    </div>' +
+            '    <div class="text-right shrink-0 tabular-nums">' +
+            '      <span class="text-base font-bold text-[#E60012]">' + Number(t.prizesWon || 0).toLocaleString() + '</span>' +
+            '      <span class="text-[11px] text-slate-500"> รางวัล</span>' +
+            '      <span class="ml-1 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[#9A6B08] text-[10.5px] font-bold">' + t.winRateVsReg + '%</span>' +
+            '    </div>' +
+            '  </div>' +
+            '  <div class="h-2 rounded-full bg-slate-100 overflow-hidden">' +
+            '    <div class="h-full rounded-full bg-gradient-to-r from-[#E60012] to-[#F59E0B] transition-all duration-300" style="width:' + barWidth + '%"></div>' +
+            '  </div>' +
+            '  <div class="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">' +
+            '    <span>ผู้ลงทะเบียนมีสิทธิ์ลุ้น ' + Number(t.registered || 0).toLocaleString() + ' ท่าน</span>' +
+            '    <span>เช็คอินหน้างาน ' + Number(t.checkedIn || 0).toLocaleString() + ' ท่าน</span>' +
+            '  </div>' +
+            '</div>'
+          );
+        })
+        .join('');
+    }
+
+    /**
+     * ตาราง Matrix ทีม x หมวดรางวัล (คลิกหัวคอลัมน์เรียงลำดับได้ทันที)
      */
     function pickPrizeGroupStyle(groupName, idx) {
       const lower = String(groupName || '').toLowerCase();
@@ -1640,7 +2384,7 @@
         if (sortKey === '__TOTAL__') {
           const diffTotal = (Number(a.prizesWon || 0) - Number(b.prizesWon || 0)) * dirFactor;
           if (diffTotal !== 0) return diffTotal;
-          return Number(b.checkedIn || 0) - Number(a.checkedIn || 0);
+          return Number(b.registered || 0) - Number(a.registered || 0);
         }
 
         const valA = Number((a.prizeGroupCounts && a.prizeGroupCounts[sortKey]) || 0);
@@ -1650,24 +2394,22 @@
         if (Number(b.prizesWon || 0) !== Number(a.prizesWon || 0)) {
           return Number(b.prizesWon || 0) - Number(a.prizesWon || 0);
         }
-        return Number(b.checkedIn || 0) - Number(a.checkedIn || 0);
+        return Number(b.registered || 0) - Number(a.registered || 0);
       });
 
-      const sortBadgeEl = document.getElementById('matrixActiveSortBadge');
       const resetBtnEl = document.getElementById('btnResetMatrixSort');
-      if (sortBadgeEl) {
-        const keyLabel =
-          sortKey === '__TOTAL__'
-            ? 'รวมที่ได้รับ'
-            : sortKey === '__TEAM__'
-            ? 'ชื่อทีม / สังกัด'
-            : 'หมวด ' + sortKey;
-        const dirLabel =
-          sortKey === '__TEAM__'
-            ? sortDir === 'ASC' ? 'ก → ฮ' : 'ฮ → ก'
-            : sortDir === 'DESC' ? 'มาก → น้อย' : 'น้อย → มาก';
-        sortBadgeEl.textContent = 'เรียงตาม: ' + keyLabel + ' (' + dirLabel + ')';
-      }
+      const keyLabel =
+        sortKey === '__TOTAL__'
+          ? 'รวมที่ได้รับ'
+          : sortKey === '__TEAM__'
+          ? 'ชื่อทีม / สังกัด'
+          : 'หมวด ' + sortKey;
+      const dirLabel =
+        sortKey === '__TEAM__'
+          ? sortDir === 'ASC' ? 'ก → ฮ' : 'ฮ → ก'
+          : sortDir === 'DESC' ? 'มาก → น้อย' : 'น้อย → มาก';
+      setElText('matrixActiveSortBadge', 'เรียงตาม: ' + keyLabel + ' (' + dirLabel + ')');
+
       if (resetBtnEl) {
         const isDefault = sortKey === '__TOTAL__' && sortDir === 'DESC';
         resetBtnEl.classList.toggle('hidden', isDefault);
@@ -1685,12 +2427,6 @@
         );
       }
 
-      const grandTotalAwarded = Math.max(
-        1,
-        srcTeams.reduce((sum, t) => sum + Number(t.prizesWon || 0), 0)
-      );
-
-      // 1) หัวตาราง (คลิกเรียงลำดับได้ทุกคอลัมน์)
       const isTeamSorted = sortKey === '__TEAM__';
       const isTotalSorted = sortKey === '__TOTAL__';
 
@@ -1723,7 +2459,7 @@
           })
           .join('') +
         '  <th data-sort-key="__TOTAL__" onclick="handleMatrixHeaderSort(this.dataset.sortKey)" title="คลิกเพื่อเรียงตามยอดรางวัลรวม" ' +
-        '      class="group/th cursor-pointer thai-safe py-3 pl-3 pr-3.5 text-center font-bold text-slate-900 border-l border-slate-200/80 whitespace-nowrap min-w-[112px] transition-colors ' +
+        '      class="group/th cursor-pointer thai-safe py-3 pl-3 pr-3.5 text-center font-bold text-slate-900 border-l border-slate-200/80 whitespace-nowrap min-w-[115px] transition-colors ' +
                (isTotalSorted ? 'bg-rose-100/65 border-b-2 border-b-[#E60012]' : 'bg-rose-50/45 hover:bg-rose-100/50') + '">' +
         '    <div class="inline-flex items-center justify-center gap-1">' +
         '      <span>รวมที่ได้รับ</span>' +
@@ -1732,7 +2468,6 @@
         '  </th>' +
         '</tr>';
 
-      // 2) เนื้อหาตาราง
       const colSums = {};
       groupMetaList.forEach((gm) => { colSums[gm.name] = 0; });
 
@@ -1742,13 +2477,15 @@
           : sortedTeams
               .map((t, rowIdx) => {
                 const rowBg = rowIdx % 2 === 0 ? 'bg-white' : 'bg-[#FAF9F6]';
-                const sharePct = ((Number(t.prizesWon || 0) / grandTotalAwarded) * 100).toFixed(1);
+                const regCount = Number(t.registered || 0);
+                const wonCount = Number(t.prizesWon || 0);
+                const winRateTeam = regCount > 0 ? ((wonCount / regCount) * 100).toFixed(1) : '0.0';
                 const isTopRowHighlight = rowIdx === 0 && sortDir === 'DESC' && sortKey !== '__TEAM__';
                 const rankBadgeCls = isTopRowHighlight
                   ? 'bg-amber-100 border-amber-300 text-amber-900'
                   : 'bg-slate-100 border-slate-200 text-slate-600';
 
-                const teamTotal = Math.max(1, Number(t.prizesWon || 0));
+                const teamTotal = Math.max(1, wonCount);
                 const miniSegmentsHtml = groupMetaList
                   .map((gm) => {
                     const v = Number((t.prizeGroupCounts && t.prizeGroupCounts[gm.name]) || 0);
@@ -1791,23 +2528,22 @@
                   '      <span class="thai-safe font-bold text-slate-800 truncate max-w-[155px] sm:max-w-[210px]" title="' + escapeHtml(t.team) + '">' + escapeHtml(t.team) + '</span>' +
                   '    </div>' +
                   '    <div class="mt-1.5 pl-7 flex items-center gap-2">' +
-                  '      <div class="flex-1 max-w-[90px] h-1.5 rounded-full bg-slate-100 overflow-hidden flex">' + miniSegmentsHtml + '</div>' +
-                  '      <span class="text-[10px] text-slate-400 whitespace-nowrap">เช็คอิน ' + Number(t.checkedIn || 0).toLocaleString() + '</span>' +
+                  '      <div class="flex-1 max-w-[84px] h-1.5 rounded-full bg-slate-100 overflow-hidden flex">' + miniSegmentsHtml + '</div>' +
+                  '      <span class="text-[10px] text-slate-400 whitespace-nowrap">มีสิทธิ์ ' + regCount.toLocaleString() + '</span>' +
                   '    </div>' +
                   '  </td>' +
                        cellsHtml +
                   '  <td class="py-3 pl-3 pr-3.5 text-center ' + (isTotalSorted ? 'bg-rose-50/55' : 'bg-rose-50/20') + ' border-l border-slate-200/75">' +
                   '    <span class="inline-flex items-center justify-center min-w-[42px] px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-[#E60012] font-bold text-xs">' +
-                         Number(t.prizesWon || 0).toLocaleString() +
+                         wonCount.toLocaleString() +
                   '    </span>' +
-                  '    <span class="block text-[10px] text-slate-400 mt-0.5">' + sharePct + '%</span>' +
+                  '    <span class="block text-[10px] text-slate-400 mt-0.5">' + winRateTeam + '% ของทีม</span>' +
                   '  </td>' +
                   '</tr>'
                 );
               })
               .join('');
 
-      // 3) ท้ายตาราง: สรุปยอดรวมทุกหมวด
       const sumAllTeams = srcTeams.reduce((s, t) => s + Number(t.prizesWon || 0), 0);
       const tfootEl = document.getElementById('teamPrizeMatrixTfoot');
       if (tfootEl) {
@@ -1830,7 +2566,6 @@
               '</tr>';
       }
 
-      // 4) มุมมองการ์ดรายทีม (เรียงลำดับตามหัวตารางที่เลือกเช่นเดียวกัน)
       const cardsWrapEl = document.getElementById('teamPrizeCardsWrap');
       if (cardsWrapEl) {
         cardsWrapEl.innerHTML = sortedTeams
@@ -1917,11 +2652,14 @@
         return true;
       });
 
-      document.getElementById('allCommentsCountLabel').textContent = filtered.length.toLocaleString();
-      document.getElementById('drawerFeedbackBtnTitle').textContent =
-        'ดูประเด็นข้อเสนอแนะเพื่อพัฒนางานครั้งถัดไป และรายการข้อความทั้งหมด (' + all.length.toLocaleString() + ' รายการ)';
+      setElText('allCommentsCountLabel', filtered.length.toLocaleString());
+      setElText(
+        'drawerFeedbackBtnTitle',
+        'ดูแนวทางต่อยอดพัฒนางานครั้งถัดไป (AAR) และรายการข้อความทั้งหมด (' + all.length.toLocaleString() + ' รายการ)'
+      );
 
       const box = document.getElementById('allCommentsListContainer');
+      if (!box) return;
       if (filtered.length === 0) {
         box.innerHTML = '<p class="thai-safe text-xs text-slate-400 py-3 text-center">ไม่มีข้อความในหมวดตัวกรองนี้</p>';
         return;
@@ -1947,9 +2685,6 @@
         .join('');
     }
 
-    /**
-     * เปิด-ปิดลิ้นชักรายละเอียดเชิงลึกแบบ Zero-Flicker
-     */
     function toggleReportDrawer(drawerId, btnId) {
       const drawer = document.getElementById(drawerId);
       const btn = document.getElementById(btnId);
@@ -1966,9 +2701,88 @@
     }
 
     /**
+     * ส่งออกข้อมูลสรุปสดจากฐานข้อมูลเป็นไฟล์ Excel แบบหลายแท็บ (.xlsx)
+     */
+    function exportExecutiveExcel() {
+      if (!reportState.data) {
+        showToast('กรุณารอโหลดข้อมูลจากฐานข้อมูลให้เสร็จก่อนส่งออกไฟล์ครับ');
+        return;
+      }
+      if (typeof XLSX === 'undefined') {
+        showToast('ไม่สามารถโหลดโมดูลสร้างไฟล์ Excel ได้ กรุณาตรวจสอบอินเทอร์เน็ต');
+        return;
+      }
+
+      const d = reportState.data;
+      const ov = d.overview || {};
+      const fb = d.feedback || {};
+      const teams = Array.isArray(d.teams) ? d.teams : [];
+      const prizeGroups = Array.isArray(d.prizeGroups) ? d.prizeGroups : [];
+      const groupNames = prizeGroups.map((pg) => pg.prizeGroup);
+
+      const wb = XLSX.utils.book_new();
+
+      // Sheet 1: ภาพรวมผู้บริหาร
+      const overviewRows = [
+        ['รายการสรุปภาพรวม (Executive Overview)', 'ข้อมูล / ผลลัพธ์'],
+        ['ชื่องาน', d.eventName || 'Operations New Year Party 2027'],
+        ['เวลาอัปเดตข้อมูลล่าสุด', d.updatedAt || '-'],
+        ['จำนวนพนักงานในฐานข้อมูล (ท่าน)', Number(ov.totalEmployees || 0)],
+        ['ผู้ลงทะเบียนผ่านระบบรวม (ท่าน)', Number(ov.totalRegistered || 0)],
+        ['คิดเป็นสัดส่วนการลงทะเบียน (%)', Number(ov.regRatePct || 0)],
+        ['แจ้งความประสงค์เข้าร่วมงาน (ท่าน)', Number(ov.regAttending || 0)],
+        ['สแกนเข้าร่วมงานจริง Checked-In (ท่าน)', Number(ov.totalCheckedIn || 0)],
+        ['อัตราเข้าร่วมงานเทียบผู้แจ้งร่วมงาน (%)', Number(ov.checkInVsAttendingPct || 0)],
+        ['จำนวนของรางวัลส่งมอบแล้ว (รางวัล)', Number(ov.totalPrizesAwarded || 0)],
+        ['เป้าหมายของรางวัลทั้งหมด (รางวัล)', Number(ov.totalPrizesTarget || 251)],
+        ['คะแนนความพึงพอใจเฉลี่ย (เต็ม 5.00)', Number(fb.avgScore || 0)],
+        ['สัดส่วนความพึงพอใจระดับดีมาก-ยอดเยี่ยม (%)', Number(fb.topTwoBoxPct || 0)],
+        ['จำนวนผู้ร่วมแสดงความคิดเห็น (ท่าน)', Number(fb.totalResponses || 0)],
+        ['ประมาณการงบประมาณที่ประหยัดได้จากระบบ In-House (บาท)', Number(reportState.budgetSaved || 0)]
+      ];
+      const wsOverview = XLSX.utils.aoa_to_sheet(overviewRows);
+      wsOverview['!cols'] = [{ wch: 48 }, { wch: 30 }];
+      XLSX.utils.book_append_sheet(wb, wsOverview, '1_Executive_Overview');
+
+      // Sheet 2: ยอดเข้างานและรางวัลรายทีม
+      const teamHeader = ['ทีม / สังกัด', 'ลงทะเบียนมีสิทธิ์ลุ้น (ท่าน)', 'แจ้งร่วมงาน (ท่าน)', 'Checked-In (ท่าน)', 'อัตราเข้างาน (%)']
+        .concat(groupNames)
+        .concat(['รวมรางวัลที่ได้รับ', '% ได้รับรางวัลเทียบผู้ลงทะเบียน']);
+
+      const teamRows = [teamHeader].concat(
+        teams.map((t) => {
+          const reg = Number(t.registered || 0);
+          const won = Number(t.prizesWon || 0);
+          const rateReg = reg > 0 ? Number(((won / reg) * 100).toFixed(1)) : 0;
+          const catVals = groupNames.map((gn) => Number((t.prizeGroupCounts && t.prizeGroupCounts[gn]) || 0));
+          return [
+            t.team,
+            reg,
+            Number(t.attending || 0),
+            Number(t.checkedIn || 0),
+            Number(t.attendancePct || 0)
+          ].concat(catVals).concat([won, rateReg]);
+        })
+      );
+      const wsTeams = XLSX.utils.aoa_to_sheet(teamRows);
+      XLSX.utils.book_append_sheet(wb, wsTeams, '2_Team_Prizes');
+
+      // Sheet 3: ข้อความเสียงสะท้อนทั้งหมด
+      const comments = Array.isArray(fb.allComments) ? fb.allComments : [];
+      const fbRows = [['วันเวลา', 'ทีม / สังกัด', 'รูปแบบการร่วมงาน', 'คะแนน (1-5)', 'ข้อความความคิดเห็น']].concat(
+        comments.map((c) => [c.timestamp || '-', c.team || '-', c.attendance || '-', Number(c.score || 5), c.comment || ''])
+      );
+      const wsFb = XLSX.utils.aoa_to_sheet(fbRows);
+      wsFb['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 18 }, { wch: 14 }, { wch: 65 }];
+      XLSX.utils.book_append_sheet(wb, wsFb, '3_Employee_Voices');
+
+      XLSX.writeFile(wb, 'Executive_Summary_NYParty2027.xlsx');
+      showToast('ดาวน์โหลดไฟล์ Excel สรุปผลเรียบร้อยแล้ว');
+    }
+
+    /**
      * ========================================================================
      * EXECUTIVE EMAIL HTML GENERATOR (?email=1)
-     * สร้างตาราง HTML มาตรฐานสำหรับวางใน Outlook / Gmail พร้อมตัวเลขจริงจากชีท
      * ========================================================================
      */
     function buildOutlookSafeEmailHtml() {
@@ -1982,13 +2796,18 @@
       const checkInPct = (ov.checkInVsAttendingPct || 0) + '%';
       const prizeAwarded = Number(ov.totalPrizesAwarded || 0).toLocaleString();
       const prizeTarget = Number(ov.totalPrizesTarget || 251).toLocaleString();
-      const csatScore = Number(fb.totalResponses || 0) > 0 ? Number(fb.avgScore).toFixed(2) + ' / 5.0' : 'กำลังรวบรวมผล';
-      const csatSub = Number(fb.totalResponses || 0) > 0 ? 'ระดับประทับใจ ' + fb.topTwoBoxPct + '%' : 'อัปเดตแบบ Real-time';
+      const csatScore = Number(fb.totalResponses || 0) > 0 ? Number(fb.avgScore).toFixed(2) + ' / 5.0' : 'อัปเดตสด';
+      const csatSub = Number(fb.totalResponses || 0) > 0 ? 'ประทับใจ ' + fb.topTwoBoxPct + '%' : 'Real-time';
+      const budgetTxt = Number(reportState.budgetSaved || 0).toLocaleString();
+
+      const targetReportUrl = CONFIG.REQUIRE_ACCESS_LOCK
+        ? CONFIG.REPORT_PAGE_URL + '?access=' + encodeURIComponent(CONFIG.ACCESS_TOKEN_VALUE)
+        : CONFIG.REPORT_PAGE_URL;
 
       return (
         '<div style="font-family:\'Prompt\',\'Segoe UI\',Tahoma,sans-serif;color:#1E293B;line-height:1.6;max-width:660px;margin:0 auto;background:#FAF9F6;padding:20px;border-radius:18px;border:1px solid #E2E8F0;">' +
         '  <p style="margin:0 0 10px 0;font-size:14px;color:#1E293B;">เรียน คณะผู้บริหารทุกท่าน</p>' +
-        '  <p style="margin:0 0 16px 0;font-size:13.5px;color:#334155;">ขออนุญาตนำส่งสรุปภาพรวมการจัดกิจกรรม <strong>Operations New Year Party 2027</strong> เมื่อวันศุกร์ที่ 27 พฤศจิกายน 2026 ณ โรงแรม เอส รัชดา เลเชอร์ ซึ่งดำเนินการผ่านระบบ Smart Event &amp; LINE OA ที่ทีมงานพัฒนาขึ้นภายในองค์กรครบวงจร ดังนี้ครับ</p>' +
+        '  <p style="margin:0 0 16px 0;font-size:13.5px;color:#334155;">ขออนุญาตนำส่งสรุปภาพรวมและความสำเร็จการจัดงาน <strong>Operations New Year Party 2027</strong> เมื่อวันศุกร์ที่ 27 พฤศจิกายน 2026 ณ โรงแรม เอส รัชดา เลเชอร์ ซึ่งดำเนินการด้วยแพลตฟอร์ม Smart Event &amp; LINE OA ที่ทีมงานพัฒนาขึ้นเองภายในองค์กร 100% (ประหยัดงบประมาณองค์กรได้ประมาณ <strong>' + budgetTxt + ' บาท</strong>) ดังนี้ครับ</p>' +
         '  <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FFFFFF;border:1px solid #EAE7E1;border-radius:16px;overflow:hidden;">' +
         '    <tr>' +
         '      <td style="background:#B8000E;padding:18px 22px;border-bottom:3px solid #D4AF37;">' +
@@ -1997,7 +2816,7 @@
         '          <td align="right"><span style="background:#F5D77F;color:#121216;font-size:10px;font-weight:bold;padding:4px 10px;border-radius:99px;">EXECUTIVE SUMMARY</span></td>' +
         '        </tr></table>' +
         '        <div style="color:#FFFFFF;font-size:19px;font-weight:bold;margin-top:10px;">Operations New Year Party 2027</div>' +
-        '        <div style="color:#FFE4E6;font-size:12px;margin-top:2px;">สรุปภาพรวมผู้ร่วมงาน การส่งมอบของรางวัล และเสียงสะท้อนจากพนักงาน</div>' +
+        '        <div style="color:#FFE4E6;font-size:12px;margin-top:2px;">สรุปภาพรวมผู้ร่วมงาน การกระจายของรางวัลเท่าเทียมทุกทีม และเสียงสะท้อนจากพนักงาน</div>' +
         '      </td>' +
         '    </tr>' +
         '    <tr>' +
@@ -2006,7 +2825,7 @@
         '          <tr>' +
         '            <td width="50%" style="padding:6px;">' +
         '              <div style="background:#FCFBF9;border:1px solid #EFECE6;border-radius:12px;padding:12px 14px;">' +
-        '                <div style="font-size:11.5px;color:#64748B;">ลงทะเบียนผ่าน LINE OA</div>' +
+        '                <div style="font-size:11.5px;color:#64748B;">ลงทะเบียนรับสิทธิ์ผ่าน LINE OA</div>' +
         '                <div style="font-size:22px;font-weight:bold;color:#0F172A;margin-top:2px;">' + regCount + ' <span style="font-size:12px;font-weight:normal;color:#64748B;">ท่าน (' + regPct + ')</span></div>' +
         '              </div>' +
         '            </td>' +
@@ -2032,16 +2851,19 @@
         '            </td>' +
         '          </tr>' +
         '        </table>' +
+        '        <div style="margin:6px;padding:10px 14px;background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;font-size:12px;color:#065F46;text-align:center;">' +
+        '          ✦ พัฒนาระบบ In-House &amp; Paperless 100% ช่วยประหยัดงบประมาณองค์กรได้ประมาณ <strong>' + budgetTxt + ' บาท</strong>' +
+        '        </div>' +
         '      </td>' +
         '    </tr>' +
         '    <tr>' +
         '      <td align="center" style="padding:12px 22px 22px 22px;">' +
-        '        <a href="' + CONFIG.REPORT_PAGE_URL + '" target="_blank" style="display:inline-block;background:#E60012;color:#FFFFFF;text-decoration:none;font-weight:bold;font-size:14px;padding:12px 28px;border-radius:99px;">📊 คลิกเปิดดู Dashboard สรุปผลและเสียงสะท้อนแบบ Real-time</a>' +
-        '        <div style="font-size:11.5px;color:#64748B;margin-top:8px;">สามารถคลิกดูยอดของรางวัลแยกตามทีม และอ่านความคิดเห็นจากพนักงานแบบอัปเดตสดได้ตลอดเวลา</div>' +
+        '        <a href="' + targetReportUrl + '" target="_blank" style="display:inline-block;background:#E60012;color:#FFFFFF;text-decoration:none;font-weight:bold;font-size:14px;padding:12px 28px;border-radius:99px;">📊 คลิกเปิดดู Dashboard สรุปผลและเสียงสะท้อนแบบ Real-time</a>' +
+        '        <div style="font-size:11.5px;color:#64748B;margin-top:8px;">คลิกดูยอดของรางวัลแยกตามทีม และอ่านข้อความความประทับใจจากพนักงานแบบอัปเดตสดได้ตลอดเวลา • <a href="' + CONFIG.WINNERS_PAGE_URL + '" target="_blank" style="color:#E60012;text-decoration:underline;">ดูทำเนียบผู้โชคดี 251 รางวัล</a></div>' +
         '      </td>' +
         '    </tr>' +
         '  </table>' +
-        '  <p style="margin:14px 0 0 0;font-size:13px;color:#475569;">จึงเรียนมาเพื่อโปรดทราบครับ<br/><strong>ทีม Channel Academy &amp; Communication</strong></p>' +
+        '  <p style="margin:14px 0 0 0;font-size:13px;color:#475569;">จึงเรียนมาเพื่อโปรดทราบ และขอขอบพระคุณผู้บริหารทุกท่านที่ให้การสนับสนุนครับ<br/><strong>คณะทำงาน Operations New Year Party 2027 &amp; ทีม Channel Academy &amp; Communication</strong></p>' +
         '</div>'
       );
     }
@@ -2090,6 +2912,7 @@
     let toastTimer = null;
     function showToast(msg) {
       const el = document.getElementById('reportToast');
+      if (!el) return;
       el.textContent = msg;
       el.classList.remove('opacity-0', 'translate-y-2');
       el.classList.add('opacity-100', 'translate-y-0');
