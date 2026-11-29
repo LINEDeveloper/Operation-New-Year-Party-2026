@@ -2767,13 +2767,33 @@
       const wsTeams = XLSX.utils.aoa_to_sheet(teamRows);
       XLSX.utils.book_append_sheet(wb, wsTeams, '2_Team_Prizes');
 
-      // Sheet 3: ข้อความเสียงสะท้อนทั้งหมด
-      const comments = Array.isArray(fb.allComments) ? fb.allComments : [];
-      const fbRows = [['วันเวลา', 'ทีม / สังกัด', 'รูปแบบการร่วมงาน', 'คะแนน (1-5)', 'ข้อความความคิดเห็น']].concat(
-        comments.map((c) => [c.timestamp || '-', c.team || '-', c.attendance || '-', Number(c.score || 5), c.comment || ''])
+      // Sheet 3: ดึงผู้ประเมินทั้งหมดจาก Web_Feedback ครบ 100% + เพิ่มข้อมูลคอลัมน์ G
+      const evaluations = Array.isArray(fb.allEvaluations)
+        ? fb.allEvaluations
+        : (Array.isArray(fb.allComments) ? fb.allComments : []);
+      const colGTitle = String(fb.colGHeader || 'ข้อมูลคอลัมน์ G').trim();
+
+      const fbRows = [
+        ['วันเวลา', 'ทีม / สังกัด', 'รูปแบบการร่วมงาน', 'คะแนน (1-5)', colGTitle, 'ข้อความความคิดเห็น']
+      ].concat(
+        evaluations.map((c) => [
+          c.timestamp || '-',
+          c.team || '-',
+          c.attendance || '-',
+          Number(c.score || 5),
+          c.colG !== undefined && c.colG !== null && String(c.colG).trim() !== '' ? String(c.colG) : '-',
+          c.comment || '-'
+        ])
       );
       const wsFb = XLSX.utils.aoa_to_sheet(fbRows);
-      wsFb['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 18 }, { wch: 14 }, { wch: 65 }];
+      wsFb['!cols'] = [
+        { wch: 20 },
+        { wch: 24 },
+        { wch: 18 },
+        { wch: 14 },
+        { wch: 38 },
+        { wch: 65 }
+      ];
       XLSX.utils.book_append_sheet(wb, wsFb, '3_Employee_Voices');
 
       XLSX.writeFile(wb, 'Executive_Summary_NYParty2027.xlsx');
